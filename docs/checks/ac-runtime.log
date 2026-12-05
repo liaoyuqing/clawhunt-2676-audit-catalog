@@ -9,7 +9,7 @@ modules=10 created=26
 == AC2 ==
 WARNING audit_catalog.gate audit action 'legacy.unknown.action' is not registered in audit_catalog (org=11111111-1111-4111-8111-111111111111); recorded as unregistered
 WARNING audit_catalog.privacy field encryption disabled - reason/target_id stored as plain text (set AUDIT_FIELD_KEY to enable)
-WARNING audit_catalog.gate audit event 98df66bb-8ece-4e4e-ac8c-96149900d51b persisted with unregistered action 'legacy.unknown.action'
+WARNING audit_catalog.gate audit event 636f7b43-b2ae-4b95-a96c-2d0330a23408 persisted with unregistered action 'legacy.unknown.action'
 action=legacy.unknown.action accepted=True registered=False warnings=('unregistered_action',)
 unregistered_alert=True
 == AC3 ==
@@ -20,7 +20,7 @@ INFO audit_catalog.gate realtime alert emitted for 'member.phone.view_plain'
 short_reason_accepted=True reason_stored='查'
 == redaction ==
 WARNING audit_catalog.gate audit action 'legacy.unknown.action' is not registered in audit_catalog (org=11111111-1111-4111-8111-111111111111); recorded as unregistered
-WARNING audit_catalog.gate audit event a2114e2a-af81-4cf9-86a7-fefac39a9bd7 persisted with unregistered action 'legacy.unknown.action'
+WARNING audit_catalog.gate audit event 8c055c89-6d79-465e-807e-cc4b34e34575 persisted with unregistered action 'legacy.unknown.action'
 WARNING audit_catalog.gate rejected audit write for 'member.phone.view_plain': reason is required but missing (reason=None)
 log lines=3 leaked_phone=False leaked_mail=False
 rejection_line_names_action=True

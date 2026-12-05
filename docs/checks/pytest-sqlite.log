@@ -13,5 +13,5 @@ tests\test_properties.py ...                                             [ 75%]
 tests\test_upsert_dialect.py ......                                      [ 81%]
 tests\test_write_guard.py ....................                           [100%]
 
-================= 107 passed, 1 skipped in 136.93s (0:02:16) ==================
+================= 107 passed, 1 skipped in 134.32s (0:02:14) ==================
 EXITCODE=0

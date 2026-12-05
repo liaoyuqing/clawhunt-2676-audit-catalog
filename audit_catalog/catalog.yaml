@@ -1,190 +1,32 @@
-# 敏感操作目录（audit_catalog 的唯一事实源）
-# 字段：action（机器码，调用方上报用）、display_name（中文名）、module（所属模块）、
+# 敏感操作目录（audit_catalog 的唯一事实源），26 条，一条一行。
+# 字段：action（机器码）、display_name（中文名）、module（所属模块）、
 #       sensitivity（普通 / 敏感 / 高危）、requires_reason（是否必须填操作原因）、
-#       realtime_alert（是否触发实时告警）
+#       realtime_alert（是否触发实时告警）。
 # 加载：python -m audit_catalog.cli load --org <uuid> --site <uuid> --actor <uuid>
-version: 3
-updated_at: 2026-12-05
-
 actions:
-  - action: member.phone.view_plain
-    display_name: 查看手机号明文
-    module: 会员档案
-    sensitivity: 高危
-    requires_reason: true
-    realtime_alert: true
-
-  - action: member.contact.export
-    display_name: 导出会员联系人明细
-    module: 会员档案
-    sensitivity: 敏感
-    requires_reason: true
-    realtime_alert: false
-
-  - action: data.bulk_export
-    display_name: 批量导出业务数据
-    module: 数据中台
-    sensitivity: 高危
-    requires_reason: true
-    realtime_alert: true
-
-  - action: data.bulk_import
-    display_name: 批量导入业务数据
-    module: 数据中台
-    sensitivity: 敏感
-    requires_reason: true
-    realtime_alert: false
-
-  - action: rbac.permission.grant
-    display_name: 权限变更（授予）
-    module: 权限中心
-    sensitivity: 高危
-    requires_reason: true
-    realtime_alert: true
-
-  - action: rbac.permission.revoke
-    display_name: 权限变更（回收）
-    module: 权限中心
-    sensitivity: 敏感
-    requires_reason: true
-    realtime_alert: false
-
-  - action: rbac.role.create
-    display_name: 新建角色
-    module: 权限中心
-    sensitivity: 敏感
-    requires_reason: false
-    realtime_alert: false
-
-  - action: member.org.delete
-    display_name: 删除会员企业
-    module: 会员企业
-    sensitivity: 高危
-    requires_reason: true
-    realtime_alert: true
-
-  - action: member.org.suspend
-    display_name: 冻结会员企业
-    module: 会员企业
-    sensitivity: 敏感
-    requires_reason: true
-    realtime_alert: false
-
-  - action: member.org.transfer
-    display_name: 会员企业归属转移
-    module: 会员企业
-    sensitivity: 高危
-    requires_reason: true
-    realtime_alert: true
-
-  - action: contract.amount.update
-    display_name: 修改合同金额
-    module: 合同管理
-    sensitivity: 高危
-    requires_reason: true
-    realtime_alert: true
-
-  - action: contract.sign_date.update
-    display_name: 修改合同签约日期
-    module: 合同管理
-    sensitivity: 敏感
-    requires_reason: true
-    realtime_alert: false
-
-  - action: contract.terminate
-    display_name: 终止合同
-    module: 合同管理
-    sensitivity: 高危
-    requires_reason: true
-    realtime_alert: true
-
-  - action: pricing.rule.update
-    display_name: 修改价格规则
-    module: 定价中心
-    sensitivity: 高危
-    requires_reason: true
-    realtime_alert: true
-
-  - action: pricing.discount.override
-    display_name: 折扣权限越权审批
-    module: 定价中心
-    sensitivity: 敏感
-    requires_reason: true
-    realtime_alert: false
-
-  - action: account.disable
-    display_name: 停用账号
-    module: 账号中心
-    sensitivity: 敏感
-    requires_reason: true
-    realtime_alert: false
-
-  - action: account.delete
-    display_name: 注销账号
-    module: 账号中心
-    sensitivity: 高危
-    requires_reason: true
-    realtime_alert: true
-
-  - action: account.password.reset
-    display_name: 重置账号密码
-    module: 账号中心
-    sensitivity: 敏感
-    requires_reason: true
-    realtime_alert: false
-
-  - action: audit.retention.update
-    display_name: 修改审计保留策略
-    module: 审计日志
-    sensitivity: 高危
-    requires_reason: true
-    realtime_alert: true
-
-  - action: audit.log.delete
-    display_name: 删除审计日志
-    module: 审计日志
-    sensitivity: 高危
-    requires_reason: true
-    realtime_alert: true
-
-  - action: audit.log.view
-    display_name: 查看审计日志
-    module: 审计日志
-    sensitivity: 普通
-    requires_reason: false
-    realtime_alert: false
-
-  - action: audit.log.export
-    display_name: 导出审计日志
-    module: 审计日志
-    sensitivity: 敏感
-    requires_reason: true
-    realtime_alert: false
-
-  - action: knowledge.sop.publish
-    display_name: 发布知识库 SOP
-    module: 知识库
-    sensitivity: 普通
-    requires_reason: false
-    realtime_alert: false
-
-  - action: knowledge.doc.share_public
-    display_name: 知识库文档转为公开
-    module: 知识库
-    sensitivity: 敏感
-    requires_reason: true
-    realtime_alert: false
-
-  - action: lead.assign
-    display_name: 商机分配
-    module: 商机流转
-    sensitivity: 普通
-    requires_reason: false
-    realtime_alert: false
-
-  - action: lead.recycle
-    display_name: 商机回收
-    module: 商机流转
-    sensitivity: 普通
-    requires_reason: false
-    realtime_alert: false
+- {action: member.phone.view_plain,display_name: 查看手机号明文,module: 会员档案,sensitivity: 高危,requires_reason: true,realtime_alert: true}
+- {action: member.contact.export,display_name: 导出会员联系人明细,module: 会员档案,sensitivity: 敏感,requires_reason: true,realtime_alert: false}
+- {action: data.bulk_export,display_name: 批量导出业务数据,module: 数据中台,sensitivity: 高危,requires_reason: true,realtime_alert: true}
+- {action: data.bulk_import,display_name: 批量导入业务数据,module: 数据中台,sensitivity: 敏感,requires_reason: true,realtime_alert: false}
+- {action: rbac.permission.grant,display_name: 权限变更（授予）,module: 权限中心,sensitivity: 高危,requires_reason: true,realtime_alert: true}
+- {action: rbac.permission.revoke,display_name: 权限变更（回收）,module: 权限中心,sensitivity: 敏感,requires_reason: true,realtime_alert: false}
+- {action: rbac.role.create,display_name: 新建角色,module: 权限中心,sensitivity: 敏感,requires_reason: false,realtime_alert: false}
+- {action: member.org.delete,display_name: 删除会员企业,module: 会员企业,sensitivity: 高危,requires_reason: true,realtime_alert: true}
+- {action: member.org.suspend,display_name: 冻结会员企业,module: 会员企业,sensitivity: 敏感,requires_reason: true,realtime_alert: false}
+- {action: member.org.transfer,display_name: 会员企业归属转移,module: 会员企业,sensitivity: 高危,requires_reason: true,realtime_alert: true}
+- {action: contract.amount.update,display_name: 修改合同金额,module: 合同管理,sensitivity: 高危,requires_reason: true,realtime_alert: true}
+- {action: contract.sign_date.update,display_name: 修改合同签约日期,module: 合同管理,sensitivity: 敏感,requires_reason: true,realtime_alert: false}
+- {action: contract.terminate,display_name: 终止合同,module: 合同管理,sensitivity: 高危,requires_reason: true,realtime_alert: true}
+- {action: pricing.rule.update,display_name: 修改价格规则,module: 定价中心,sensitivity: 高危,requires_reason: true,realtime_alert: true}
+- {action: pricing.discount.override,display_name: 折扣权限越权审批,module: 定价中心,sensitivity: 敏感,requires_reason: true,realtime_alert: false}
+- {action: account.disable,display_name: 停用账号,module: 账号中心,sensitivity: 敏感,requires_reason: true,realtime_alert: false}
+- {action: account.delete,display_name: 注销账号,module: 账号中心,sensitivity: 高危,requires_reason: true,realtime_alert: true}
+- {action: account.password.reset,display_name: 重置账号密码,module: 账号中心,sensitivity: 敏感,requires_reason: true,realtime_alert: false}
+- {action: audit.retention.update,display_name: 修改审计保留策略,module: 审计日志,sensitivity: 高危,requires_reason: true,realtime_alert: true}
+- {action: audit.log.delete,display_name: 删除审计日志,module: 审计日志,sensitivity: 高危,requires_reason: true,realtime_alert: true}
+- {action: audit.log.view,display_name: 查看审计日志,module: 审计日志,sensitivity: 普通,requires_reason: false,realtime_alert: false}
+- {action: audit.log.export,display_name: 导出审计日志,module: 审计日志,sensitivity: 敏感,requires_reason: true,realtime_alert: false}
+- {action: knowledge.sop.publish,display_name: 发布知识库 SOP,module: 知识库,sensitivity: 普通,requires_reason: false,realtime_alert: false}
+- {action: knowledge.doc.share_public,display_name: 知识库文档转为公开,module: 知识库,sensitivity: 敏感,requires_reason: true,realtime_alert: false}
+- {action: lead.assign,display_name: 商机分配,module: 商机流转,sensitivity: 普通,requires_reason: false,realtime_alert: false}
+- {action: lead.recycle,display_name: 商机回收,module: 商机流转,sensitivity: 普通,requires_reason: false,realtime_alert: false}

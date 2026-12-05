@@ -8,7 +8,7 @@
 
 ```text
 audit_catalog/
-  catalog.yaml            # 26 项目录配置（唯一事实源）
+  catalog.yaml            # 26 项目录配置（唯一事实源，一条 action 一行 flow 写法）
   catalog.py              # YAML 解析 + 校验 + 表模型 + upsert 同步
   gate.py                 # 写入守卫：登记判定、原因校验、实时告警
   privacy.py              # 静态加密：reason/target_id 落库为 AES-GCM 密文

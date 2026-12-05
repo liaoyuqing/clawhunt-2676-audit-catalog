@@ -6,5 +6,5 @@ collected 10 items
 tests\test_upsert_dialect.py ......                                      [ 60%]
 tests\test_concurrency.py ..s.                                           [100%]
 
-======================== 9 passed, 1 skipped in 18.11s ========================
+======================== 9 passed, 1 skipped in 16.80s ========================
 EXITCODE=0
