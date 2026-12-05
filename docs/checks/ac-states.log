@@ -1,0 +1,25 @@
+# AC 状态明细（机器可读）· 由真实运行产生，字段固定：AC | 状态项 | 期望值 | 实测值 | 证据文件
+# 采集：python -m pytest -v（SQLite 内存库）、AUDIT_TEST_DATABASE_URL 指向 PostgreSQL 16.16 时同套用例、scripts/demo_ac.py
+AC1 | 目录条目数 | >=20 | 26 | docs/checks/ac-runtime.log
+AC1 | 条目字段完整性（action/display_name/module/sensitivity/requires_reason/realtime_alert） | 26/26 条齐全 | 26/26 | tests/test_catalog_yaml.py::test_every_entry_has_complete_fields（26 个参数化用例）
+AC1 | 覆盖模块数 | >=5 | 10 | docs/checks/ac-runtime.log
+AC1 | 三个敏感级是否都用到 | 普通/敏感/高危齐全 | 普通 4 / 敏感 11 / 高危 11 | docs/checks/cli-load-pg16.log
+AC1 | 工单点名的 8 类敏感操作是否覆盖 | 全部命中 | 查看手机号明文/批量导出/权限变更/删除会员企业/修改合同金额/修改价格规则/停用账号/修改审计保留策略 全部命中 | tests/test_catalog_yaml.py::test_named_sensitive_actions_are_covered
+AC1 | 高危操作是否强制填原因 | 100% | 11/11 | tests/test_catalog_yaml.py::test_every_high_risk_action_requires_a_reason
+AC2 | 未登记 action 写入是否产生警告日志 | WARNING 记录含 action 名 | 命中 2 条 WARNING：not registered in audit_catalog / persisted with unregistered action | docs/checks/ac-runtime.log
+AC2 | 未登记写入是否仍落库并标记 | 落库且 registered=false | 落库，registered=False，warnings=(unregistered_action,) | tests/test_write_guard.py::test_unregistered_write_is_still_persisted_and_flagged
+AC2 | 已登记 action 是否不告警 | 无 unregistered 警告 | 无 | tests/test_write_guard.py::test_registered_action_logs_no_unregistered_warning
+AC3 | 需原因操作缺原因是否拒写 | 抛 ReasonRequiredError 且不落库 | 抛出，persisted_events 未增加 | docs/checks/ac-runtime.log
+AC3 | 空白/纯空格原因是否等同缺失 | 拒绝 | 拒绝（normalize 后为空） | tests/test_write_guard.py::test_blank_reason_counts_as_missing（4 个参数化用例）
+AC3 | 过短原因是否拒绝 | 拒绝（<4 字符） | 拒绝 | tests/test_write_guard.py::test_too_short_reason_is_rejected
+AC3 | 不需原因的操作是否放行 | 放行且 reason 为空 | 放行，reason=None | tests/test_write_guard.py::test_action_not_requiring_reason_accepts_none
+ALERT | 高危操作是否触发实时告警 | alert_fired=true 且 sink 收到 | 触发，sink 收到 1 条 | tests/test_write_guard.py::test_realtime_alert_fires_only_for_flagged_actions
+REVERSE | 把 requires_reason 改成 false 后同一写入是否放行 | 放行（证明判定来自目录数据） | 放行 | tests/test_negative_control.py::test_disabling_requires_reason_makes_the_same_write_pass
+REVERSE | 把 action 登记后警告是否消失 | 消失 | 消失 | tests/test_negative_control.py::test_registering_an_action_silences_the_warning
+REVERSE | 目录行软删除后是否回到未登记 | 是 | 是 | tests/test_negative_control.py::test_soft_deleted_catalog_row_falls_back_to_unregistered
+HTTP | 缺原因请求的状态码 | 422 + code=reason_required | 422 | tests/test_api.py::test_write_requires_reason_returns_422
+HTTP | 未登记请求的状态码 | 201 + warnings | 201 | tests/test_api.py::test_write_unregistered_action_returns_201_with_warning_flag
+MIGRATE | Alembic 迁移是否可在 PG16 建表 | head 且两表存在 | 0001_create_audit_catalog (head) | docs/checks/alembic-pg16.log
+PROPERTY | 随机空白原因 / 随机未登记 action / 随机生成目录文档 | 不崩、判定与目录数据一致 | hypothesis 3 组属性用例通过 | tests/test_properties.py
+yaml-safety | 目录只解析白名单字段，不执行任意代码 | 仅 yaml.safe_load | audit_catalog/catalog.py::load_catalog_from_yaml
+TOTAL | 用例总数与退出码 | 全绿 EXIT=0 | 60 passed | docs/checks/pytest-sqlite.log / docs/checks/pytest-pg16.log

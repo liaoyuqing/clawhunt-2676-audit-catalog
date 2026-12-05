@@ -1,0 +1,177 @@
+"""AC2 (unregistered action warns) and AC3 (missing reason is rejected)."""
+
+from __future__ import annotations
+
+import logging
+import uuid
+
+import pytest
+from sqlalchemy import select
+
+from audit_catalog.gate import (
+    MIN_REASON_LENGTH,
+    AuditEvent,
+    AuditWriteRequest,
+    GuardedWriteService,
+    InMemoryAlertSink,
+    ReasonRequiredError,
+)
+
+from .conftest import ACTOR_ID, ORG_ID, SITE_ID
+
+LOGGER = "audit_catalog.gate"
+
+
+def _request(action: str, reason: str | None = None) -> AuditWriteRequest:
+    return AuditWriteRequest(
+        action=action,
+        actor_id=ACTOR_ID,
+        target_type="member_org",
+        target_id="org-demo-0001",
+        reason=reason,
+        site_id=SITE_ID,
+    )
+
+
+def _service(session, sink=None) -> GuardedWriteService:
+    return GuardedWriteService(session, org_id=ORG_ID, alert_sink=sink or InMemoryAlertSink())
+
+
+def _events(session):
+    return session.scalars(select(AuditEvent)).all()
+
+
+# ---------------------------------------------------------------- AC2
+
+
+def test_unregistered_action_emits_warning_log(session, seeded, caplog):
+    service = _service(session)
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        decision = service.record(_request("legacy.unknown.action"))
+    session.commit()
+
+    assert decision.accepted is True
+    assert decision.registered is False
+    assert "unregistered_action" in decision.warnings
+    records = [r for r in caplog.records if r.name == LOGGER and r.levelno == logging.WARNING]
+    assert records, "no WARNING record was emitted for the unregistered action"
+    joined = " | ".join(r.getMessage() for r in records)
+    assert "legacy.unknown.action" in joined
+    assert "not registered in audit_catalog" in joined
+
+
+def test_unregistered_write_is_still_persisted_and_flagged(session, seeded):
+    service = _service(session)
+    decision = service.record(_request("legacy.unknown.action"))
+    session.commit()
+
+    rows = _events(session)
+    assert len(rows) == 1
+    assert rows[0].action == "legacy.unknown.action"
+    assert rows[0].registered is False
+    assert rows[0].alert_fired is False
+    assert decision.event_id == rows[0].id
+
+
+def test_registered_action_logs_no_unregistered_warning(session, seeded, caplog):
+    service = _service(session)
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        decision = service.record(_request("audit.log.view"))
+    session.commit()
+
+    assert decision.registered is True
+    assert decision.warnings == ()
+    assert not [r for r in caplog.records if "not registered" in r.getMessage()]
+
+
+def test_unregistered_action_with_reason_still_warns(session, seeded, caplog):
+    """A reason does not make an unknown action legitimate; it is still a warning path."""
+    service = _service(session)
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        decision = service.record(_request("legacy.unknown.action", reason="排查历史订单"))
+    session.commit()
+    assert decision.registered is False
+    assert any("not registered in audit_catalog" in r.getMessage() for r in caplog.records)
+
+
+# ---------------------------------------------------------------- AC3
+
+
+def test_missing_reason_is_rejected_and_not_persisted(session, seeded, caplog):
+    service = _service(session)
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        with pytest.raises(ReasonRequiredError) as exc:
+            service.record(_request("member.phone.view_plain"))
+    session.rollback()
+
+    assert exc.value.action == "member.phone.view_plain"
+    assert exc.value.code == "reason_required"
+    assert "requires a reason" in str(exc.value)
+    assert _events(session) == [], "rejected write must not persist an audit event"
+    assert any("reason is required but missing" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("blank", [None, "", "   ", "\t\n"])
+def test_blank_reason_counts_as_missing(session, seeded, blank):
+    service = _service(session)
+    with pytest.raises(ReasonRequiredError):
+        service.record(_request("contract.amount.update", reason=blank))
+    session.rollback()
+    assert _events(session) == []
+
+
+def test_too_short_reason_is_rejected(session, seeded):
+    service = _service(session)
+    with pytest.raises(ReasonRequiredError) as exc:
+        service.record(_request("contract.amount.update", reason="改"))
+    session.rollback()
+    assert f"shorter than {MIN_REASON_LENGTH}" in str(exc.value)
+    assert _events(session) == []
+
+
+def test_action_not_requiring_reason_accepts_none(session, seeded):
+    service = _service(session, sink=InMemoryAlertSink())
+    decision = service.record(_request("audit.log.view"))
+    session.commit()
+    assert decision.accepted is True
+    assert decision.registered is True
+    row = _events(session)[0]
+    assert row.reason is None, "optional reason stays empty rather than being invented"
+    assert row.alert_fired is False
+
+
+def test_reason_is_trimmed_before_persisting(session, seeded):
+    service = _service(session)
+    service.record(_request("member.phone.view_plain", reason="  客服核对会员来电  "))
+    session.commit()
+    assert _events(session)[0].reason == "客服核对会员来电"
+
+
+# ---------------------------------------------------------------- alerts
+
+
+def test_realtime_alert_fires_only_for_flagged_actions(session, seeded):
+    sink = InMemoryAlertSink()
+    service = _service(session, sink=sink)
+
+    hot = service.record(_request("member.org.delete", reason="会员企业退租确认"))
+    cold = service.record(_request("account.disable", reason="离职回收账号"))
+    quiet = service.record(_request("audit.log.view"))
+    session.commit()
+
+    assert hot.alert_fired is True
+    assert cold.alert_fired is False
+    assert quiet.alert_fired is False
+    assert [s["action"] for s in sink.sent] == ["member.org.delete"]
+    assert sink.sent[0]["display_name"] == "删除会员企业"
+
+
+def test_alert_flag_is_persisted_on_the_event(session, seeded):
+    sink = InMemoryAlertSink()
+    service = _service(session, sink=sink)
+    service.record(_request("pricing.rule.update", reason="季度价格调整评审通过"))
+    session.commit()
+    row = _events(session)[0]
+    assert row.alert_fired is True
+    assert row.registered is True
+

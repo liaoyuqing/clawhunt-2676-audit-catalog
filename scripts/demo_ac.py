@@ -1,0 +1,95 @@
+"""Produce the AC evidence logs by exercising the real code paths."""
+
+from __future__ import annotations
+
+import logging
+import sys
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from audit_catalog.catalog import Base, CatalogRepository, load_catalog_from_yaml, sync_catalog_table
+from audit_catalog.gate import (
+    AuditEvent,
+    AuditWriteRequest,
+    GuardedWriteService,
+    InMemoryAlertSink,
+    ReasonRequiredError,
+)
+
+ORG = uuid.UUID("11111111-1111-4111-8111-111111111111")
+SITE = uuid.UUID("22222222-2222-4222-8222-222222222222")
+ACTOR = uuid.UUID("33333333-3333-4333-8333-333333333333")
+YAML = Path(__file__).resolve().parents[1] / "audit_catalog" / "catalog.yaml"
+
+
+def request(action: str, reason: str | None = None) -> AuditWriteRequest:
+    return AuditWriteRequest(
+        action=action,
+        actor_id=ACTOR,
+        target_type="member_org",
+        target_id="org-demo-0001",
+        reason=reason,
+        site_id=SITE,
+    )
+
+
+def main() -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(levelname)s %(name)s %(message)s",
+        stream=sys.stdout,
+    )
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    maker = sessionmaker(bind=engine, expire_on_commit=False, future=True)
+    entries = load_catalog_from_yaml(YAML)
+
+    with maker() as s:
+        loaded = sync_catalog_table(s, entries, org_id=ORG, site_id=SITE, actor_id=ACTOR)
+        s.commit()
+        rows = CatalogRepository(s).list_active(ORG)
+
+    print("== AC1 ==")
+    print(f"catalog_entries={len(rows)} required_min=20 pass={len(rows) >= 20}")
+    print(f"modules={len({r.module for r in rows})} created={loaded.created}")
+    for r in rows[:3]:
+        print(f"  {r.action} | {r.display_name} | {r.module} | {r.sensitivity.value} | reason={r.requires_reason} | alert={r.realtime_alert}")
+
+    sink = InMemoryAlertSink()
+    with maker() as s:
+        service = GuardedWriteService(s, org_id=ORG, alert_sink=sink)
+        print("== AC2 ==")
+        decision = service.record(request("legacy.unknown.action"))
+        s.commit()
+        print(f"action={decision.action} accepted={decision.accepted} registered={decision.registered} warnings={decision.warnings}")
+
+        print("== AC3 ==")
+        try:
+            service.record(request("member.phone.view_plain"))
+        except ReasonRequiredError as exc:
+            s.rollback()
+            print(f"rejected code={exc.code} action={exc.action} message={exc}")
+        events = s.scalars(select(AuditEvent)).all()
+        print(f"persisted_events={len(events)} rejected_persisted={len(events) != 1}")
+
+        print("== alerts ==")
+        hot = service.record(request("contract.amount.update", reason="客户合同补充协议调整金额"))
+        quiet = service.record(request("audit.log.view"))
+        s.commit()
+        print(f"high_risk alert_fired={hot.alert_fired} normal alert_fired={quiet.alert_fired} sink={len(sink.sent)}")
+        print(f"total_events={len(s.scalars(select(AuditEvent)).all())}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

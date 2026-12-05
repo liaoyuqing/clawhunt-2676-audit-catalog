@@ -1,0 +1,17 @@
+﻿
+PS> python -m audit_catalog.cli check
+OK audit_catalog/catalog.yaml
+entries=26 modules=10 levels=普通:4/敏感:11/高危:11 requires_reason=21 realtime_alert=11
+EXITCODE=0
+PS> python -m audit_catalog.cli load --org 11111111-1111-4111-8111-111111111111 --site 22222222-2222-4222-8222-222222222222 --actor 33333333-3333-4333-8333-333333333333
+loaded 26 entries: created=26 updated=0 deactivated=0
+entries=26 modules=10 levels=普通:4/敏感:11/高危:11 requires_reason=21 realtime_alert=11
+levels=normal,sensitive,high_risk
+AUDIT EVENT TABLE: audit_events
+EXITCODE=0
+PS> python -m audit_catalog.cli load --org 11111111-1111-4111-8111-111111111111 --site 22222222-2222-4222-8222-222222222222 --actor 33333333-3333-4333-8333-333333333333
+loaded 26 entries: created=0 updated=26 deactivated=0
+entries=26 modules=10 levels=普通:4/敏感:11/高危:11 requires_reason=21 realtime_alert=11
+levels=normal,sensitive,high_risk
+AUDIT EVENT TABLE: audit_events
+EXITCODE=0

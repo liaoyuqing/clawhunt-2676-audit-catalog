@@ -1,0 +1,21 @@
+﻿
+PS> python scripts/demo_ac.py
+== AC1 ==
+catalog_entries=26 required_min=20 pass=True
+modules=10 created=26
+  account.delete | 注销账号 | 账号中心 | high_risk | reason=True | alert=True
+  account.disable | 停用账号 | 账号中心 | sensitive | reason=True | alert=False
+  account.password.reset | 重置账号密码 | 账号中心 | sensitive | reason=True | alert=False
+== AC2 ==
+WARNING audit_catalog.gate audit action 'legacy.unknown.action' is not registered in audit_catalog (org=11111111-1111-4111-8111-111111111111); recorded as unregistered
+WARNING audit_catalog.gate audit event e557e05d-3b49-422e-987c-ed7f230b7e7d persisted with unregistered action 'legacy.unknown.action'
+action=legacy.unknown.action accepted=True registered=False warnings=('unregistered_action',)
+== AC3 ==
+WARNING audit_catalog.gate rejected audit write for 'member.phone.view_plain': reason is required but missing
+rejected code=reason_required action=member.phone.view_plain message=action 'member.phone.view_plain' (查看手机号明文) requires a reason: reason is required but missing
+persisted_events=1 rejected_persisted=False
+== alerts ==
+INFO audit_catalog.gate realtime alert emitted for 'contract.amount.update'
+high_risk alert_fired=True normal alert_fired=False sink=1
+total_events=3
+EXITCODE=0

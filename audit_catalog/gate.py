@@ -1,0 +1,200 @@
+"""Guarded write path: validate an audit write against the catalog before persisting."""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Callable, Protocol
+
+from sqlalchemy import Boolean, DateTime, String, Text
+from sqlalchemy.orm import Mapped, Session, mapped_column
+
+from audit_catalog.catalog import Base, CatalogRepository, Sensitivity
+
+logger = logging.getLogger("audit_catalog.gate")
+
+MIN_REASON_LENGTH = 4
+
+
+class AuditRejected(Exception):
+    """Base class for writes the guard refuses to persist."""
+
+    code = "audit_rejected"
+
+
+class ReasonRequiredError(AuditRejected):
+    """The catalog marks the action as requiring a reason and none was supplied."""
+
+    code = "reason_required"
+
+    def __init__(self, action: str, display_name: str, detail: str) -> None:
+        self.action = action
+        self.display_name = display_name
+        self.detail = detail
+        super().__init__(f"action {action!r} ({display_name}) requires a reason: {detail}")
+
+
+class AuditEvent(Base):
+    """The append-only record the guarded write path produces."""
+
+    __tablename__ = "audit_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    site_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    action: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    actor_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    target_type: Mapped[str] = mapped_column(String(60), nullable=False)
+    target_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    registered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    alert_fired: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_by: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AlertSink(Protocol):
+    """Real-time alert transport (Redis pub/sub, webhook, ...) is stubbed for now."""
+
+    def emit(self, event: AuditEvent, display_name: str) -> None: ...
+
+
+class InMemoryAlertSink:
+    """Test/stub sink that only keeps what would have been published."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict[str, str]] = []
+
+    def emit(self, event: AuditEvent, display_name: str) -> None:
+        self.sent.append({"action": event.action, "display_name": display_name, "event_id": str(event.id)})
+
+
+@dataclass(frozen=True)
+class AuditWriteRequest:
+    action: str
+    actor_id: uuid.UUID
+    target_type: str
+    target_id: str
+    reason: str | None = None
+    site_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True)
+class Decision:
+    """Outcome of the guard for one write attempt."""
+
+    accepted: bool
+    action: str
+    registered: bool
+    sensitivity: Sensitivity | None = None
+    display_name: str | None = None
+    alert_fired: bool = False
+    warnings: tuple[str, ...] = field(default_factory=tuple)
+    event_id: uuid.UUID | None = None
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def normalize_reason(reason: str | None) -> str | None:
+    """Trim; treat blank strings as absent so "'   '" cannot satisfy a requirement."""
+    if reason is None:
+        return None
+    cleaned = reason.strip()
+    return cleaned or None
+
+
+class GuardedWriteService:
+    """Single entry point for writing an audited action."""
+
+    def __init__(
+        self,
+        session: Session,
+        *,
+        org_id: uuid.UUID,
+        alert_sink: AlertSink | None = None,
+        alert_hook: Callable[[AuditEvent, str], None] | None = None,
+    ) -> None:
+        self.session = session
+        self.org_id = org_id
+        self.repo = CatalogRepository(session)
+        self.alert_sink = alert_sink
+        self.alert_hook = alert_hook
+
+    def record(self, request: AuditWriteRequest) -> Decision:
+        """Validate then persist. Raises AuditRejected when the write must not happen."""
+        row = self.repo.get(self.org_id, request.action)
+        warnings: list[str] = []
+
+        if row is None:
+            warnings.append("unregistered_action")
+            logger.warning(
+                "audit action %r is not registered in audit_catalog (org=%s); recorded as unregistered",
+                request.action,
+                self.org_id,
+            )
+
+        reason = normalize_reason(request.reason)
+        if row is not None and row.requires_reason:
+            if reason is None:
+                logger.warning("rejected audit write for %r: reason is required but missing", request.action)
+                raise ReasonRequiredError(request.action, row.display_name, "reason is required but missing")
+            if len(reason) < MIN_REASON_LENGTH:
+                logger.warning(
+                    "rejected audit write for %r: reason shorter than %d characters",
+                    request.action,
+                    MIN_REASON_LENGTH,
+                )
+                raise ReasonRequiredError(
+                    request.action,
+                    row.display_name,
+                    f"reason shorter than {MIN_REASON_LENGTH} characters after trimming",
+                )
+
+        event = AuditEvent(
+            org_id=self.org_id,
+            site_id=request.site_id or uuid.uuid4(),
+            action=request.action,
+            actor_id=request.actor_id,
+            target_type=request.target_type,
+            target_id=request.target_id,
+            reason=reason,
+            registered=row is not None,
+            alert_fired=False,
+            created_at=_utcnow(),
+            created_by=request.actor_id,
+            updated_at=_utcnow(),
+        )
+        self.session.add(event)
+        self.session.flush()
+
+        fired = False
+        if row is not None and row.realtime_alert:
+            fired = True
+            event.alert_fired = True
+            if self.alert_sink is not None:
+                self.alert_sink.emit(event, row.display_name)
+            if self.alert_hook is not None:
+                self.alert_hook(event, row.display_name)
+            logger.info("realtime alert emitted for %r", request.action)
+
+        if row is None:
+            logger.warning(
+                "audit event %s persisted with unregistered action %r", event.id, request.action
+            )
+
+        return Decision(
+            accepted=True,
+            action=request.action,
+            registered=row is not None,
+            sensitivity=row.sensitivity if row is not None else None,
+            display_name=row.display_name if row is not None else None,
+            alert_fired=fired,
+            warnings=tuple(warnings),
+            event_id=event.id,
+        )

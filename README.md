@@ -1,0 +1,113 @@
+# audit-catalog · 敏感操作目录（S2-AUDIT-005）
+
+把「哪些操作算敏感」从代码里搬进配置：`audit_catalog/catalog.yaml` 是唯一事实源，加载后写入
+`audit_catalog` 表；所有审计写入都先过 `GuardedWriteService`，未登记的操作放行但记警告日志，
+要求操作原因的操作为空则拒绝写入。
+
+## 目录结构
+
+```text
+audit_catalog/
+  catalog.yaml            # 26 项目录配置（唯一事实源）
+  catalog.py              # YAML 解析 + 校验 + 表模型 + upsert 同步
+  gate.py                 # 写入守卫：登记判定、原因校验、实时告警
+  api.py                  # FastAPI：目录查询 + 受控写入
+  cli.py                  # python -m audit_catalog.cli check|load
+  db.py                   # 引擎/会话工厂（只读环境变量）
+alembic/versions/         # 0001_create_audit_catalog
+tests/                    # 60 个用例（含 3 组 hypothesis 属性用例）
+docs/checks/              # 真实运行日志（pytest / alembic / CLI / AC 演示）
+scripts/demo_ac.py        # 逐 AC 的证据脚本，输出 docs/checks/ac-runtime.log
+```
+
+## 依赖与运行
+
+Python 3.11+；`SQLAlchemy 2`、`pydantic 2`、`PyYAML`、`alembic`、`fastapi`（测试另需 `pytest`、`httpx`）。
+
+```powershell
+python -m pip install -e ".[test]"
+python -m pytest -q                     # 默认 SQLite 内存库，离线可跑
+python -m audit_catalog.cli check       # 只校验 YAML 字段与条目数
+python -m uvicorn audit_catalog.api:app --port 8801
+```
+
+`check` 的预期输出：
+
+```text
+OK .../audit_catalog/catalog.yaml
+entries=26 modules=10 levels=普通:4/敏感:11/高危:11 requires_reason=21 realtime_alert=11
+```
+
+### 连接 PostgreSQL 16
+
+连接串**只从环境变量读**，不进代码、不进 YAML：
+
+```powershell
+$env:AUDIT_DATABASE_URL = "postgresql+psycopg://<用户>:<口令>@<主机>:<端口>/<库名>"
+python -m alembic upgrade head
+python -m audit_catalog.cli load --org <uuid> --site <uuid> --actor <uuid>
+```
+
+迁移会建出 `audit_catalog`（唯一索引 `org_id + action`）与 `audit_events` 两张表，
+两表都带 `id/org_id/site_id/created_at/created_by/updated_at/deleted_at`。
+
+测试跑在 PG 上时只需设 `AUDIT_TEST_DATABASE_URL`（同样只走环境变量），夹具会自动建表并在结束后清理：
+
+```powershell
+$env:AUDIT_TEST_DATABASE_URL = "postgresql+psycopg://<用户>:<口令>@<主机>:<端口>/<库名>"
+python -m pytest -q
+```
+
+## 目录字段
+
+| 字段 | 含义 | 取值 |
+| --- | --- | --- |
+| `action` | 机器码，调用方上报的字符串 | 点分小写，如 `member.phone.view_plain` |
+| `display_name` | 中文名称 | 非空 |
+| `module` | 所属模块 | 如 会员档案 / 权限中心 / 审计日志 |
+| `sensitivity` | 敏感级 | 普通 / 敏感 / 高危（落库为 `normal/sensitive/high_risk`） |
+| `requires_reason` | 是否必须填操作原因 | bool |
+| `realtime_alert` | 是否触发实时告警 | bool |
+
+加载器对重复 `action`、未知敏感级、非布尔标志、缺字段一律抛 `CatalogFormatError`，不做静默兜底；
+`sync_catalog_table` 以 `(org_id, action)` 为键 upsert，配置里被删掉的行软删除（`deleted_at` 置值）而不是物理删除。
+
+## 写入守卫
+
+`GuardedWriteService.record(request)` 的顺序是：查目录 → 未登记则 `logger.warning` 并标记
+`registered=False`（事件照常落库，`warnings=("unregistered_action",)`）→ 若该操作要求原因而原因为空
+（含全空白）或去空白后短于 4 字符，抛 `ReasonRequiredError`，**不写任何事件** → 需要告警的操作写事件后
+触发 `AlertSink`（HTTP 层返回 201 + `alert_fired=true`）。
+
+```python
+service = GuardedWriteService(session, org_id=org_id, alert_sink=sink)
+decision = service.record(AuditWriteRequest(
+    action="member.org.delete", actor_id=actor, target_type="member_org",
+    target_id="org-demo-0001", reason="会员企业退租，合同已终止", site_id=site_id,
+))
+```
+
+## 接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/healthz` | 存活探针 |
+| GET | `/api/v1/audit/catalog?org_id=` | 列当前组织生效目录 |
+| POST | `/api/v1/audit/events` | 受控写入；缺原因返回 422，未登记返回 201 + `warnings` |
+
+## 对接点（接口桩）
+
+本单不依赖其他工单，以下位置按约定留桩，集成时替换实现即可：
+
+- **实时告警**：`audit_catalog/gate.py` 的 `AlertSink` 协议与 `InMemoryAlertSink`。真实通道
+  （Redis 发布 / 消息队列 / 告警中心 webhook）由宿主注入，`GuardedWriteService(alert_sink=...)` 即完成对接，
+  业务代码无需改动。
+- **身份与组织**：HTTP 层从请求体收 `org_id/site_id/actor_id`，假定由上游鉴权网关注入；
+  接入真实登录态时应改为从令牌解析，替换 `AuditWriteIn` 的这三个字段。
+- **审计投递下游**：事件写入 `audit_events` 表，若后续有独立的审计查询服务，按 `audit_events` 的列直接对接。
+
+## 证据
+
+`docs/checks/` 下的日志都是本机真实运行输出：`pytest-sqlite.log`（60 passed / 0）、`pytest-pg16.log`（PostgreSQL 16.16，60 passed / 0）、
+`alembic-pg16.log`（upgrade→downgrade→upgrade→current→check 五步全 0）、`cli-load-pg16.log`（首次 created=26、二次 updated=26）、
+`ac-runtime.log`（AC1/AC2/AC3 逐条现场输出）。每个文件的产生命令见 `docs/checks/README.md`。

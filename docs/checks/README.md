@@ -1,0 +1,16 @@
+# 证据日志说明
+
+这里的每个文件都是 `scripts/run_checks.ps1` 在本机真实跑出来的原始输出，没有手工编辑。
+每段以 `PS> python ...` 开头，紧跟该命令的实际 stdout/stderr，最后一行是该命令的 `EXITCODE=`。
+
+| 文件 | 产生命令 | 断言 |
+| --- | --- | --- |
+| `pytest-sqlite.log` | `powershell -NoProfile -File scripts/run_checks.ps1 -Sqlite` | 60 passed，EXITCODE=0（默认 SQLite 内存库，离线可跑） |
+| `pytest-pg16.log` | `powershell -NoProfile -File scripts/run_checks.ps1 -Pg`（`AUDIT_TEST_DATABASE_URL` 指向 PostgreSQL 16） | 60 passed，EXITCODE=0 |
+| `alembic-pg16.log` | 同上，`alembic upgrade/downgrade/current/check` 四连 | 四个 EXITCODE=0，`alembic check` 报 No new upgrade operations detected |
+| `cli-load-pg16.log` | 同上，`audit_catalog.cli check` + 两次 `load` | 首次 created=26，二次 updated=26（幂等），EXITCODE=0 |
+| `ac-runtime.log` | `python scripts/demo_ac.py` | AC1 26 条、AC2 两条 WARNING、AC3 拒绝且未落库 |
+| `ac-states.log` | 人工整理自上述日志与用例名 | 逐 AC 状态项 → 期望值 → 实测值 → 证据文件 |
+
+重跑方式见仓库根 `README.md` 的「依赖与运行」一节；PostgreSQL 的连接串只从环境变量读取，
+本仓库不含任何口令。
