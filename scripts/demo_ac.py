@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -124,6 +125,19 @@ def main() -> int:
         )
         target = sql.split("ON CONFLICT", 1)[1].split("DO UPDATE", 1)[0].strip()
         print(f"conflict_columns={CONFLICT_COLUMNS} rendered_target={target!r} site_id_in_target={'site_id' in target}")
+
+        print("== privacy ==")
+        # A throwaway key, set in-process: the demo must not depend on a secret being configured.
+        os.environ["AUDIT_FIELD_KEY"] = "9f" * 32
+        sealed = service.record(request("member.phone.view_plain", reason="13800001234 客户要求改价"))
+        s.commit()
+        raw_reason, raw_target = s.execute(
+            text("select reason, target_id from audit_events where id = :i"), {"i": sealed.event_id.hex}
+        ).one()
+        opened = s.get(AuditEvent, sealed.event_id)
+        print(f"at_rest_prefix={raw_reason[:7]!r} plain_leaked={'13800001234' in raw_reason} target_leaked={'org-demo-0001' in raw_target}")
+        print(f"read_back_verbatim={opened.reason == '13800001234 客户要求改价'} target_read_back={opened.target_id!r}")
+        del os.environ["AUDIT_FIELD_KEY"]
 
         print("== alerts ==")
         hot = service.record(request("contract.amount.update", reason="客户合同补充协议调整金额"))

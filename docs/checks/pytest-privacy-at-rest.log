@@ -1,0 +1,9 @@
+﻿
+PS> python -m pytest tests/test_privacy_at_rest.py -v --no-header -p no:warnings
+============================= test session starts =============================
+collected 7 items
+
+tests\test_privacy_at_rest.py .......                                    [100%]
+
+============================== 7 passed in 0.30s ==============================
+EXITCODE=0

@@ -11,18 +11,19 @@ audit_catalog/
   catalog.yaml            # 26 项目录配置（唯一事实源）
   catalog.py              # YAML 解析 + 校验 + 表模型 + upsert 同步
   gate.py                 # 写入守卫：登记判定、原因校验、实时告警
+  privacy.py              # 静态加密：reason/target_id 落库为 AES-GCM 密文
   api.py                  # FastAPI：目录查询 + 受控写入
   cli.py                  # python -m audit_catalog.cli check|load
   db.py                   # 引擎/会话工厂（只读环境变量）
 alembic/versions/         # 0001_create_audit_catalog
-tests/                    # 101 个用例（含 property-based、并发、日志脱敏、upsert 方言）
+tests/                    # 108 个用例（含 property-based、并发、日志脱敏、静态加密、upsert 方言）
 docs/checks/              # 真实运行日志（pytest / alembic / CLI / AC 演示）
 scripts/demo_ac.py        # 逐 AC 的证据脚本，输出 docs/checks/ac-runtime.log
 ```
 
 ## 依赖与运行
 
-Python 3.11+；`SQLAlchemy 2`、`pydantic 2`、`PyYAML`、`alembic`、`fastapi`（测试另需 `pytest`、`httpx`）。
+Python 3.11+；`SQLAlchemy 2`、`pydantic 2`、`PyYAML`、`alembic`、`fastapi`、`cryptography`（AES-GCM；测试另需 `pytest`、`httpx`）。
 
 ```powershell
 python -m pip install -e ".[test]"
@@ -147,6 +148,25 @@ decision = service.record(AuditWriteRequest(
 `tests/test_log_redaction.py` 用 `caplog` 抓全部 WARNING/INFO，断言手机号、邮箱、身份证样串与整段原因原文都不出现，
 同时断言脱敏没有把 action 名一起抹掉。
 
+## 静态加密（数据落库）
+
+日志脱敏只管「输出」，管不了 `pg_dump`、备份、只读副本和分析师的 SELECT。`reason` 与 `target_id`
+两列因此再走一层字段级加密：
+
+- 算法 AES-256-GCM，密文封套 `enc:v1:<base64(nonce||ciphertext)>`，每次写入新 nonce；
+- AAD 绑定 `<org_id>|<action>|<column>`，把 A 行的密文搬到 B 行（或另一个列）会 `InvalidTag`，不会静默解成明文；
+- 密钥来自环境变量 `AUDIT_FIELD_KEY`：64 位 hex、32 字节 base64、或任意字符串（用 SHA-256 派生）；
+- 模型上挂 `EncryptedText` / `EncryptedString`（SQLAlchemy `TypeDecorator`），**应用层读回是明文、裸 SQL 里是密文**；
+  列类型仍是 TEXT / VARCHAR(512)，表结构不变，迁移无新增。
+
+未配置 `AUDIT_FIELD_KEY` 时降级为明文存储，并在首次用到时打一条 WARNING
+（`field encryption disabled - reason/target_id stored as plain text`）。这是**显式设计**：
+没有密钥的旧库仍可读可迁移（历史明文行在开启加密后按原样返回，`is_encrypted()` 为假则不解密），
+但部署方必须知道自己在明文存 PII，生产环境应强制设置该变量。
+
+`tests/test_privacy_at_rest.py` 7 例覆盖：裸 SQL 是密文 / ORM 读回逐字一致、`target_id` 同样、
+无密钥时明文且告警、密文跨行搬运抛 `InvalidTag`、历史明文行兼容、密钥三种写法、同明文两次加密不同密文。
+
 ## 对接点（接口桩）
 
 本单不依赖其他工单，以下位置按约定留桩，集成时替换实现即可：
@@ -165,5 +185,6 @@ decision = service.record(AuditWriteRequest(
 ## 证据
 
 `docs/checks/` 下的日志都是本机真实运行输出：`pytest-sqlite.log`、`pytest-pg16.log`（PostgreSQL 16.16）、
+`pytest-sqlite-upsert.log`（upsert 方言专项）、`pytest-privacy-at-rest.log`（静态加密专项）、
 `alembic-pg16.log`（upgrade→downgrade→upgrade→current→check 五步全 0）、`cli-load-pg16.log`（首次 created=26、二次 updated=26）、
 `ac-runtime.log`（AC1/AC2/AC3 逐条现场输出）。每个文件的产生命令见 `docs/checks/README.md`。

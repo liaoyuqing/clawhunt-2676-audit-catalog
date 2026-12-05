@@ -9,10 +9,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable, Protocol
 
-from sqlalchemy import Boolean, DateTime, String, Text
+from sqlalchemy import Boolean, DateTime, String
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from audit_catalog.catalog import Base, CatalogRepository, Sensitivity
+from audit_catalog.privacy import EncryptedString, EncryptedText, protect, row_scope
 
 logger = logging.getLogger("audit_catalog.gate")
 
@@ -85,14 +86,17 @@ class AuditEvent(Base):
     action: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
     actor_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
     target_type: Mapped[str] = mapped_column(String(60), nullable=False)
-    target_id: Mapped[str] = mapped_column(String(120), nullable=False)
-    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    target_id: Mapped[str] = mapped_column(EncryptedString(512, "target_id"), nullable=False)
+    reason: Mapped[str | None] = mapped_column(EncryptedText("reason"), nullable=True)
     registered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     alert_fired: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_by: Mapped[uuid.UUID] = mapped_column(nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+protect(AuditEvent)
 
 
 class AlertSink(Protocol):
@@ -219,7 +223,10 @@ class GuardedWriteService:
             updated_at=_utcnow(),
         )
         self.session.add(event)
-        self.session.flush()
+        # The AAD binds the ciphertext to this org and action: two flushes in one transaction each
+        # get their own scope, so a value cannot be lifted into another row.
+        with row_scope(self.org_id, request.action):
+            self.session.flush()
 
         fired = False
         if row is not None and row.realtime_alert:

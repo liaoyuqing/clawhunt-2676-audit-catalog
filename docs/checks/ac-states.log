@@ -46,4 +46,10 @@ AC2 | 未登记写入是否同时告警（不依赖 realtime_alert） | 响应 w
 AC2 | 严格模式下未登记写入 | 409 unregistered_action 且零行、可续写 | 409，事件表空，随后已登记写入 201 | tests/test_api.py::test_strict_mode_unregistered_action_returns_409
 GATE | 密钥集合任一成员是否通过 | 任一通过，退役密钥 401 | 三个成员均 200，退役密钥 401 | tests/test_api.py::test_gateway_secret_list_accepts_any_member
 GATE | 轮换是否需要重启 | 不需重启，旧密钥立即失效 | 换列表后新密钥 200、旧密钥 401 | tests/test_api.py::test_gateway_secret_rotation_without_restart
-TOTAL | 用例总数与退出码 | 全绿 EXIT=0 | 100 passed, 1 skipped（SQLite）/ 100 passed, 1 skipped（PG16.16） | docs/checks/pytest-sqlite.log / docs/checks/pytest-pg16.log
+PRIVACY | reason 是否以密文落库 | 裸 SQL 读到 enc:v1: 前缀且不含原文 | enc:v1: 前缀，原文不出现 | tests/test_privacy_at_rest.py::test_reason_is_ciphertext_in_raw_sql_but_reads_back_verbatim
+PRIVACY | target_id 是否同样加密 | 裸 SQL 为密文、ORM 读回原值 | 密文，读回 org-demo-0001 | tests/test_privacy_at_rest.py::test_target_id_encrypted_at_rest
+PRIVACY | 无 AUDIT_FIELD_KEY 时行为 | 明文存储 + 一条 WARNING | 明文，WARNING field encryption disabled | tests/test_privacy_at_rest.py::test_without_key_plaintext_and_warns
+PRIVACY | 密文是否绑定 org/action/column | 跨行搬运后读取抛 InvalidTag/ValueError | InvalidTag | tests/test_privacy_at_rest.py::test_ciphertext_is_bound_to_org_action_column
+PRIVACY | 历史明文行是否兼容 | 开启加密后按明文原样返回 | 原样返回，is_encrypted 为 False | tests/test_privacy_at_rest.py::test_legacy_plaintext_rows_still_readable
+PRIVACY | 同一明文两次加密是否不同 | 不同（每次新 nonce） | 不同 | tests/test_privacy_at_rest.py::test_same_plaintext_yields_different_ciphertext
+TOTAL | 用例总数与退出码 | 全绿 EXIT=0 | 107 passed, 1 skipped（SQLite）/ 107 passed, 1 skipped（PG16.16），收集 108 例 | docs/checks/pytest-sqlite.log / docs/checks/pytest-pg16.log

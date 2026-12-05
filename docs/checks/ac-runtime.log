@@ -8,7 +8,8 @@ modules=10 created=26
   account.password.reset | 重置账号密码 | 账号中心 | sensitive | reason=True | alert=False
 == AC2 ==
 WARNING audit_catalog.gate audit action 'legacy.unknown.action' is not registered in audit_catalog (org=11111111-1111-4111-8111-111111111111); recorded as unregistered
-WARNING audit_catalog.gate audit event 580ca739-d7d3-4de7-9167-b39c02a3d812 persisted with unregistered action 'legacy.unknown.action'
+WARNING audit_catalog.privacy field encryption disabled - reason/target_id stored as plain text (set AUDIT_FIELD_KEY to enable)
+WARNING audit_catalog.gate audit event 98df66bb-8ece-4e4e-ac8c-96149900d51b persisted with unregistered action 'legacy.unknown.action'
 action=legacy.unknown.action accepted=True registered=False warnings=('unregistered_action',)
 unregistered_alert=True
 == AC3 ==
@@ -19,14 +20,18 @@ INFO audit_catalog.gate realtime alert emitted for 'member.phone.view_plain'
 short_reason_accepted=True reason_stored='查'
 == redaction ==
 WARNING audit_catalog.gate audit action 'legacy.unknown.action' is not registered in audit_catalog (org=11111111-1111-4111-8111-111111111111); recorded as unregistered
-WARNING audit_catalog.gate audit event 46d0e197-d746-452e-8867-a5cdc44a65aa persisted with unregistered action 'legacy.unknown.action'
+WARNING audit_catalog.gate audit event a2114e2a-af81-4cf9-86a7-fefac39a9bd7 persisted with unregistered action 'legacy.unknown.action'
 WARNING audit_catalog.gate rejected audit write for 'member.phone.view_plain': reason is required but missing (reason=None)
 log lines=3 leaked_phone=False leaked_mail=False
 rejection_line_names_action=True
 == upsert ==
 conflict_columns=('org_id', 'action') rendered_target='(org_id, action)' site_id_in_target=False
+== privacy ==
+INFO audit_catalog.gate realtime alert emitted for 'member.phone.view_plain'
+at_rest_prefix='enc:v1:' plain_leaked=False target_leaked=False
+read_back_verbatim=True target_read_back='org-demo-0001'
 == alerts ==
 INFO audit_catalog.gate realtime alert emitted for 'contract.amount.update'
-high_risk alert_fired=True normal alert_fired=False sink=4
-total_events=4
+high_risk alert_fired=True normal alert_fired=False sink=5
+total_events=5
 EXITCODE=0

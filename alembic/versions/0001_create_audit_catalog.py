@@ -49,7 +49,7 @@ def upgrade() -> None:
         sa.Column("action", sa.String(length=120), nullable=False),
         sa.Column("actor_id", sa.Uuid(), nullable=False),
         sa.Column("target_type", sa.String(length=60), nullable=False),
-        sa.Column("target_id", sa.String(length=120), nullable=False),
+        sa.Column("target_id", sa.String(length=512), nullable=False),
         sa.Column("reason", sa.Text(), nullable=True),
         sa.Column("registered", sa.Boolean(), nullable=False),
         sa.Column("alert_fired", sa.Boolean(), nullable=False),

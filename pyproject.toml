@@ -9,6 +9,7 @@ dependencies = [
   "PyYAML>=6.0",
   "alembic>=1.13",
   "fastapi>=0.110",
+  "cryptography>=42.0",
 ]
 
 [project.optional-dependencies]

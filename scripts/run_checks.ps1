@@ -44,6 +44,11 @@ if ($Sqlite) {
     $upsertLog = Join-Path $checks "pytest-sqlite-upsert.log"
     Set-Content -Path $upsertLog -Value "" -Encoding utf8
     Step $upsertLog "upsert + overlap on SQLite" @("-m", "pytest", "tests/test_upsert_dialect.py", "tests/test_concurrency.py", "-v", "--no-header", "-p", "no:warnings")
+
+    # Data at rest, isolated: the same suite runs on SQLite and on PostgreSQL, nothing skipped.
+    $privacyLog = Join-Path $checks "pytest-privacy-at-rest.log"
+    Set-Content -Path $privacyLog -Value "" -Encoding utf8
+    Step $privacyLog "encryption at rest on SQLite" @("-m", "pytest", "tests/test_privacy_at_rest.py", "-v", "--no-header", "-p", "no:warnings")
 }
 
 if ($Pg) {
