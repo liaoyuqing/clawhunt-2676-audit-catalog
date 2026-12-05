@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import secrets
 import uuid
@@ -21,6 +22,8 @@ from audit_catalog.gate import (
     InMemoryAlertSink,
     ReasonRequiredError,
 )
+
+logger = logging.getLogger("audit_catalog.api")
 
 ALERT_SINK = InMemoryAlertSink()
 
@@ -109,10 +112,14 @@ def create_app(factory: sessionmaker[Session] | None = None) -> FastAPI:
 
     @contextmanager
     def session():
+        """Commit on success; a failed request rolls its own work back before it leaves the view."""
         s = maker()
         try:
             yield s
             s.commit()
+        except BaseException:
+            s.rollback()
+            raise
         finally:
             s.close()
 
@@ -159,12 +166,21 @@ def create_app(factory: sessionmaker[Session] | None = None) -> FastAPI:
                     )
                 )
             except ReasonRequiredError as exc:
+                # Roll back before answering: the refusal must not depend on the caller's transaction,
+                # and a rolled-back session is safe to reuse for the next request. The service already
+                # logged the rejection (action only, never the reason), so no second line is written here.
+                s.rollback()
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail={"code": exc.code, "action": exc.action, "display_name": exc.display_name, "message": exc.detail},
+                    detail={"code": exc.code, "action": exc.action},
                 ) from exc
             except AuditRejected as exc:
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"code": exc.code}) from exc
+                s.rollback()
+                logger.warning("rejected audit write for %r: %s", payload.action, exc.code)
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={"code": exc.code, "action": payload.action},
+                ) from exc
             return AuditWriteOut(
                 accepted=decision.accepted,
                 registered=decision.registered,

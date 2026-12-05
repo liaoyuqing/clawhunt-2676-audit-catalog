@@ -2,7 +2,6 @@
 PS> python -m alembic upgrade head
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
-INFO  [alembic.runtime.migration] Running upgrade  -> 0001_create_audit_catalog, create audit_catalog and audit_events
 EXITCODE=0
 PS> python -m alembic downgrade base
 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.

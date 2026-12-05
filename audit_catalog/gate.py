@@ -15,6 +15,26 @@ from audit_catalog.catalog import Base, CatalogRepository, Sensitivity
 
 logger = logging.getLogger("audit_catalog.gate")
 
+# Log redaction policy: a log line may name the action, the org and the event id. Free text
+# (the operator's reason) and target values never reach the log -- a truncated prefix is the
+# most that may be shown -- so a log leak cannot turn into a PII leak.
+REASON_LOG_PREFIX = 2
+REDACTED = "<redacted>"
+
+
+def safe_repr(value: str | None, *, prefix: int = 0) -> str:
+    """Render caller-supplied text for logs without echoing it: length, plus an optional prefix."""
+    if not value:
+        return "None"
+    if prefix <= 0:
+        return f"{REDACTED} len={len(value)}"
+    return f"{value[:prefix]!r}.. {REDACTED} len={len(value)}"
+
+
+def reason_for_log(reason: str | None) -> str:
+    """The reason is operator free text: only its length and a two-character prefix may be logged."""
+    return safe_repr(reason, prefix=REASON_LOG_PREFIX)
+
 
 class AuditRejected(Exception):
     """Base class for writes the guard refuses to persist."""
@@ -31,7 +51,7 @@ class ReasonRequiredError(AuditRejected):
         self.action = action
         self.display_name = display_name
         self.detail = detail
-        super().__init__(f"action {action!r} ({display_name}) requires a reason: {detail}")
+        super().__init__(f"action {action!r} requires a reason: {detail}")
 
 
 class AuditEvent(Base):
@@ -125,7 +145,11 @@ class GuardedWriteService:
         self.alert_hook = alert_hook
 
     def record(self, request: AuditWriteRequest) -> Decision:
-        """Validate then persist. Raises AuditRejected when the write must not happen."""
+        """Validate then persist.
+
+        A rejection is raised before the event is built and the session is rolled back here, so a
+        refused write leaves nothing behind without the caller having to undo anything.
+        """
         row = self.repo.get(self.org_id, request.action)
         warnings: list[str] = []
 
@@ -139,7 +163,12 @@ class GuardedWriteService:
 
         reason = normalize_reason(request.reason)
         if row is not None and row.requires_reason and reason is None:
-            logger.warning("rejected audit write for %r: reason is required but missing", request.action)
+            logger.warning(
+                "rejected audit write for %r: reason is required but missing (reason=%s)",
+                request.action,
+                reason_for_log(reason),
+            )
+            self.session.rollback()
             raise ReasonRequiredError(request.action, row.display_name, "reason is required but missing")
 
         event = AuditEvent(

@@ -85,6 +85,27 @@ def main() -> int:
         s.commit()
         print(f"short_reason_accepted={short.accepted} reason_stored={s.get(AuditEvent, short.event_id).reason!r}")
 
+        print("== redaction ==")
+        captured: list[str] = []
+
+        class _Grab(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                captured.append(record.getMessage())
+
+        grab = _Grab(level=logging.DEBUG)
+        logging.getLogger("audit_catalog.gate").addHandler(grab)
+        try:
+            service.record(request("legacy.unknown.action", reason="客服核对 13800001234 a@b.com"))
+            try:
+                service.record(request("member.phone.view_plain", reason="   "))
+            except ReasonRequiredError:
+                pass
+        finally:
+            logging.getLogger("audit_catalog.gate").removeHandler(grab)
+        joined = " | ".join(captured)
+        print(f"log lines={len(captured)} leaked_phone={'13800001234' in joined} leaked_mail={'a@b.com' in joined}")
+        print(f"rejection_line_names_action={'rejected audit write for' in joined and 'member.phone.view_plain' in joined}")
+
         print("== alerts ==")
         hot = service.record(request("contract.amount.update", reason="客户合同补充协议调整金额"))
         quiet = service.record(request("audit.log.view"))

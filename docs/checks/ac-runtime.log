@@ -8,14 +8,20 @@ modules=10 created=26
   account.password.reset | 重置账号密码 | 账号中心 | sensitive | reason=True | alert=False
 == AC2 ==
 WARNING audit_catalog.gate audit action 'legacy.unknown.action' is not registered in audit_catalog (org=11111111-1111-4111-8111-111111111111); recorded as unregistered
-WARNING audit_catalog.gate audit event 3272b0f5-d89f-47a9-b050-ec6bec7dd318 persisted with unregistered action 'legacy.unknown.action'
+WARNING audit_catalog.gate audit event 60216c97-e358-4806-bf62-4d4330b3e97b persisted with unregistered action 'legacy.unknown.action'
 action=legacy.unknown.action accepted=True registered=False warnings=('unregistered_action',)
 == AC3 ==
-WARNING audit_catalog.gate rejected audit write for 'member.phone.view_plain': reason is required but missing
-rejected code=reason_required action=member.phone.view_plain message=action 'member.phone.view_plain' (查看手机号明文) requires a reason: reason is required but missing
+WARNING audit_catalog.gate rejected audit write for 'member.phone.view_plain': reason is required but missing (reason=None)
+rejected code=reason_required action=member.phone.view_plain message=action 'member.phone.view_plain' requires a reason: reason is required but missing
 persisted_events=1 rejected_persisted=False
 INFO audit_catalog.gate realtime alert emitted for 'member.phone.view_plain'
 short_reason_accepted=True reason_stored='查'
+== redaction ==
+WARNING audit_catalog.gate audit action 'legacy.unknown.action' is not registered in audit_catalog (org=11111111-1111-4111-8111-111111111111); recorded as unregistered
+WARNING audit_catalog.gate audit event e3de7086-1e6b-4689-9482-e7962c9af48c persisted with unregistered action 'legacy.unknown.action'
+WARNING audit_catalog.gate rejected audit write for 'member.phone.view_plain': reason is required but missing (reason=None)
+log lines=3 leaked_phone=False leaked_mail=False
+rejection_line_names_action=True
 == alerts ==
 INFO audit_catalog.gate realtime alert emitted for 'contract.amount.update'
 high_risk alert_fired=True normal alert_fired=False sink=2

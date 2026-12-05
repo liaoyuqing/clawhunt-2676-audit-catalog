@@ -103,9 +103,7 @@ def test_write_requires_reason_returns_422(factory, seeded):
     resp = client.post("/api/v1/audit/events", json=_payload("member.org.delete"), headers=_headers())
     assert resp.status_code == 422
     detail = resp.json()["detail"]
-    assert detail["code"] == "reason_required"
-    assert detail["action"] == "member.org.delete"
-    assert detail["display_name"] == "删除会员企业"
+    assert detail == {"code": "reason_required", "action": "member.org.delete"}
 
 
 def test_write_with_reason_returns_201(factory, seeded):
@@ -121,6 +119,35 @@ def test_write_with_reason_returns_201(factory, seeded):
     assert body["alert_fired"] is True
     assert body["sensitivity"] == "high_risk"
     assert body["display_name"] == "删除会员企业"
+
+
+def test_rejected_write_leaves_the_table_untouched(factory, seeded):
+    """A 422 must not create a row, and the next legal write still lands."""
+    client = TestClient(create_app(factory))
+    rejected = client.post("/api/v1/audit/events", json=_payload("member.org.delete"), headers=_headers())
+    assert rejected.status_code == 422
+    assert _events(factory) == []
+
+    accepted = client.post(
+        "/api/v1/audit/events",
+        json=_payload("member.org.delete", reason="会员企业退租，合同已终止"),
+        headers=_headers(),
+    )
+    assert accepted.status_code == 201
+    assert len(_events(factory)) == 1
+
+
+def test_rejected_write_does_not_change_the_event_count(factory, seeded):
+    """The listing endpoint sees no extra row after a refusal."""
+    client = TestClient(create_app(factory))
+    client.post(
+        "/api/v1/audit/events",
+        json=_payload("member.org.delete", reason="会员企业退租，合同已终止"),
+        headers=_headers(),
+    )
+    before = len(_events(factory))
+    client.post("/api/v1/audit/events", json=_payload("member.org.delete"), headers=_headers())
+    assert len(_events(factory)) == before
 
 
 def test_identity_headers_are_persisted_on_the_event(factory, seeded):

@@ -15,7 +15,7 @@ audit_catalog/
   cli.py                  # python -m audit_catalog.cli check|load
   db.py                   # 引擎/会话工厂（只读环境变量）
 alembic/versions/         # 0001_create_audit_catalog
-tests/                    # 73 个用例（含 property-based 与并发用例）
+tests/                    # 87 个用例（含 property-based、并发、日志脱敏）
 docs/checks/              # 真实运行日志（pytest / alembic / CLI / AC 演示）
 scripts/demo_ac.py        # 逐 AC 的证据脚本，输出 docs/checks/ac-runtime.log
 ```
@@ -74,7 +74,7 @@ python -m pytest -q
 
 同步用单语句 `INSERT ... ON CONFLICT (org_id, action) DO UPDATE`（PostgreSQL 与 SQLite 双支持），
 不做「先查后写」，因此两个会话同时 load 也不会撞唯一索引：冲突由数据库自己消解，最终每 action 恰好一行。
-并发行为由 `tests/test_concurrency.py` 覆盖（两 session 交替 load，断言无 `IntegrityError`、行数不变）。
+并发行为由 `tests/test_concurrency.py` 覆盖：连续整目录 load 断言无 `IntegrityError`、每 action 恰一行、重载 `created=0`；PostgreSQL 上另有两线程 `Barrier` 真并发用例。
 
 ## 写入守卫
 
@@ -98,10 +98,26 @@ decision = service.record(AuditWriteRequest(
 | --- | --- | --- |
 | GET | `/healthz` | 存活探针 |
 | GET | `/api/v1/audit/catalog` | 列当前组织生效目录（org 取自 `X-Org-Id` 头） |
-| POST | `/api/v1/audit/events` | 受控写入；缺原因 422，未登记 201 + `warnings`，缺身份头 401 `identity_required`，密码不对 401 `gateway_secret_required` |
+| POST | `/api/v1/audit/events` | 受控写入；缺原因 422，未登记 201 + `warnings`，缺身份头 401 `identity_required`，密钥不符 401 `gateway_secret_required` |
 
 两个业务接口都要求 `X-Gateway-Secret` 头与服务端环境变量 `AUDIT_GATEWAY_SECRET` 一致（常量时间比较）。
 **未配置该环境变量时一律拒绝（fail-closed）**，不会退化成「不校验就放行」。
+
+拒绝不依赖调用方记得回滚：`GuardedWriteService.record` 在抛 `AuditRejected`/子类之前先 `session.rollback()`，
+且事件对象在 `session.add` 之前就已判定失败（根本不会构造）；接口层 `except` 分支再 rollback 一次才回 422/409，
+返回体固定 `{"detail": {"code": ..., "action": ...}}`。被拒的请求既不留下半行数据，也不污染连接，同一 session 可继续使用。
+
+## 日志脱敏
+
+日志里只允许出现 **action 名、org id、event id**。操作原因（`reason`）与 `target_id` 属自由文本/潜在 PII，
+一律不进日志：
+
+- `reason_for_log()` 只输出 `len` 与最多前 2 个字符（`REASON_LOG_PREFIX = 2`），其余替换成 `<redacted>`；
+- `safe_repr()` 默认连前缀都不给，只给长度；
+- 空白原因先被 `normalize_reason()` 归一成 `None`，日志里显示 `reason=None`。
+
+`tests/test_log_redaction.py` 用 `caplog` 抓全部 WARNING/INFO，断言手机号、邮箱、身份证样串与整段原因原文都不出现，
+同时断言脱敏没有把 action 名一起抹掉。
 
 ## 对接点（接口桩）
 

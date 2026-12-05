@@ -101,13 +101,27 @@ def test_missing_reason_is_rejected_and_not_persisted(session, seeded, caplog):
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         with pytest.raises(ReasonRequiredError) as exc:
             service.record(_request("member.phone.view_plain"))
-    session.rollback()
 
     assert exc.value.action == "member.phone.view_plain"
     assert exc.value.code == "reason_required"
     assert "requires a reason" in str(exc.value)
+    # The service rolls its own session back, so no manual rollback is needed by the caller.
     assert _events(session) == [], "rejected write must not persist an audit event"
     assert any("reason is required but missing" in r.getMessage() for r in caplog.records)
+
+
+def test_rejection_leaves_the_session_reusable(session, seeded):
+    """A refusal is undone inside the service: the same session keeps working afterwards."""
+    service = _service(session)
+    with pytest.raises(ReasonRequiredError):
+        service.record(_request("member.phone.view_plain"))
+    assert _events(session) == []
+
+    decision = service.record(_request("member.phone.view_plain", reason="客服核对会员来电"))
+    session.commit()
+    assert decision.accepted is True
+    [event] = _events(session)
+    assert event.reason == "客服核对会员来电"
 
 
 @pytest.mark.parametrize("blank", [None, "", "   ", "\t\n"])
@@ -115,7 +129,6 @@ def test_blank_reason_counts_as_missing(session, seeded, blank):
     service = _service(session)
     with pytest.raises(ReasonRequiredError):
         service.record(_request("contract.amount.update", reason=blank))
-    session.rollback()
     assert _events(session) == []
 
 

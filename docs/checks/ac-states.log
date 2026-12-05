@@ -10,6 +10,7 @@ AC2 | 未登记 action 写入是否产生警告日志 | WARNING 记录含 action
 AC2 | 未登记写入是否仍落库并标记 | 落库且 registered=false | 落库，registered=False，warnings=(unregistered_action,) | tests/test_write_guard.py::test_unregistered_write_is_still_persisted_and_flagged
 AC2 | 已登记 action 是否不告警 | 无 unregistered 警告 | 无 | tests/test_write_guard.py::test_registered_action_logs_no_unregistered_warning
 AC3 | 需原因操作缺原因是否拒写 | 抛 ReasonRequiredError 且不落库 | 抛出，persisted_events 未增加 | docs/checks/ac-runtime.log
+AC3 | 拒绝后是否还有残留行/被污染的 session | 零行且同一 session 可继续写入 | 零行，随后合法写入正常落库 | tests/test_write_guard.py::test_rejection_leaves_the_session_reusable
 AC3 | 空白/纯空格原因是否等同缺失 | 拒绝 | 拒绝（normalize 后为空） | tests/test_write_guard.py::test_blank_reason_counts_as_missing（4 个参数化用例）
 AC3 | 短但存在的原因是否接受 | 放行并入库（无长度下限） | 放行，reason 原样入库 | tests/test_write_guard.py::test_short_but_present_reason_is_accepted（3 个参数化用例）
 HTTP | 缺 X-Actor-Id 头 | 401 + identity_required 且不落库 | 401，事件数不变 | tests/test_api.py::test_missing_actor_header_returns_401_and_writes_nothing
@@ -28,6 +29,12 @@ yaml-safety | 目录只解析白名单字段，不执行任意代码 | 仅 yaml.
 GATE | 未设置 AUDIT_GATEWAY_SECRET 时请求 | 401 gateway_secret_required（默认拒绝） | 401 | tests/test_api.py::test_missing_gateway_secret_config_denies_even_with_valid_identity
 GATE | 密钥缺失/为空/错误 | 401 且零事件落库 | 401，事件数不变 | tests/test_api.py::test_gateway_secret_mismatch_returns_401（3 个参数化用例）
 GATE | 密钥齐全 | 201 | 201 | tests/test_api.py::test_gateway_secret_present_returns_201
-CONCURRENCY | 两个会话先后 load 目录 | 不撞唯一键、每 action 恰一行 | 无 IntegrityError，26 行 | tests/test_concurrency.py::test_back_to_back_loads_never_raise_integrity_error
+CONCURRENCY | 连续两次整体 load 目录 | 不撞唯一键、每 action 恰一行 | 无 IntegrityError，26 行 | tests/test_concurrency.py::test_back_to_back_loads_never_raise_integrity_error
 CONCURRENCY | PostgreSQL 上两线程 Barrier 同时 load | 同左（SQLite 上 skip） | 通过，26 行 | tests/test_concurrency.py::test_concurrent_loads_on_postgres_commit_without_collision
-TOTAL | 用例总数与退出码 | 全绿 EXIT=0 | 75 passed（SQLite）/ 75 passed（PG16.16） | docs/checks/pytest-sqlite.log / docs/checks/pytest-pg16.log
+REDACT | 拒绝日志是否含原因原文 | 不含（只有 action） | 不含，仅 reason=None 或 len= 与前 2 字符 | tests/test_log_redaction.py::test_operator_text_never_reaches_the_log
+REDACT | 日志是否泄露手机号/邮箱/身份证样串 | 全部不出现 | 全部不出现（leaked_phone=False leaked_mail=False） | docs/checks/ac-runtime.log
+REDACT | 脱敏是否把 action 名一起抹掉 | 仍含 action 名 | 仍含 legacy.unknown.action / member.phone.view_plain | tests/test_log_redaction.py::test_unregistered_warning_still_names_the_action
+REDACT | 目标值（target_id）是否进日志 | 不进 | 不进 | tests/test_log_redaction.py::test_target_value_is_never_logged
+HTTP | 被拒请求是否产生事件行 | 零行，后续合法写入正常 | 422 后事件表为空，再写 201 落 1 行 | tests/test_api.py::test_rejected_write_leaves_the_table_untouched
+HTTP | 被拒请求是否改变事件计数 | 不变 | 不变 | tests/test_api.py::test_rejected_write_does_not_change_the_event_count
+TOTAL | 用例总数与退出码 | 全绿 EXIT=0 | 87 passed（SQLite）/ 87 passed（PG16.16） | docs/checks/pytest-sqlite.log / docs/checks/pytest-pg16.log
