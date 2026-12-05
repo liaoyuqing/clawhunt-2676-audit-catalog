@@ -5,8 +5,9 @@ from __future__ import annotations
 import os
 import uuid
 from contextlib import contextmanager
+from dataclasses import dataclass
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -22,12 +23,51 @@ from audit_catalog.gate import (
 
 ALERT_SINK = InMemoryAlertSink()
 
+IDENTITY_HEADERS = ("X-Org-Id", "X-Site-Id", "X-Actor-Id")
 
-class AuditWriteIn(BaseModel):
+
+@dataclass(frozen=True)
+class Identity:
+    """Who is acting. Populated from gateway headers, never from the request body."""
+
     org_id: uuid.UUID
     site_id: uuid.UUID
-    action: str = Field(min_length=1, max_length=120)
     actor_id: uuid.UUID
+
+
+def parse_identity_headers(raw: dict[str, str | None]) -> Identity:
+    """Parse the three trusted headers; anything missing or malformed is rejected."""
+    values: list[uuid.UUID] = []
+    for name in IDENTITY_HEADERS:
+        value = (raw.get(name) or "").strip()
+        if not value:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"code": "identity_required", "header": name},
+            )
+        try:
+            values.append(uuid.UUID(value))
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"code": "identity_required", "header": name},
+            ) from None
+    return Identity(*values)
+
+
+def current_identity(
+    x_org_id: str | None = Header(default=None),
+    x_site_id: str | None = Header(default=None),
+    x_actor_id: str | None = Header(default=None),
+) -> Identity:
+    """Dependency: identity is injected by the upstream gateway, not sent by callers."""
+    return parse_identity_headers({"X-Org-Id": x_org_id, "X-Site-Id": x_site_id, "X-Actor-Id": x_actor_id})
+
+
+class AuditWriteIn(BaseModel):
+    """The request body carries *what* happened only; identity comes from headers."""
+
+    action: str = Field(min_length=1, max_length=120)
     target_type: str = Field(min_length=1, max_length=60)
     target_id: str = Field(min_length=1, max_length=120)
     reason: str | None = None
@@ -49,7 +89,7 @@ def _engine():
 
 
 def create_app(factory: sessionmaker[Session] | None = None) -> FastAPI:
-    app = FastAPI(title="audit-catalog", version="0.1.0")
+    app = FastAPI(title="audit-catalog", version="0.2.0")
     maker = factory or sessionmaker(bind=_engine(), expire_on_commit=False, future=True)
 
     @contextmanager
@@ -66,9 +106,9 @@ def create_app(factory: sessionmaker[Session] | None = None) -> FastAPI:
         return {"status": "ok"}
 
     @app.get("/api/v1/audit/catalog")
-    def list_catalog(org_id: uuid.UUID) -> list[dict[str, object]]:
+    def list_catalog(identity: Identity = Depends(current_identity)) -> list[dict[str, object]]:
         with session() as s:
-            rows = CatalogRepository(s).list_active(org_id)
+            rows = CatalogRepository(s).list_active(identity.org_id)
             return [
                 {
                     "action": r.action,
@@ -82,18 +122,18 @@ def create_app(factory: sessionmaker[Session] | None = None) -> FastAPI:
             ]
 
     @app.post("/api/v1/audit/events", status_code=status.HTTP_201_CREATED)
-    def write_event(payload: AuditWriteIn) -> AuditWriteOut:
+    def write_event(payload: AuditWriteIn, identity: Identity = Depends(current_identity)) -> AuditWriteOut:
         with session() as s:
-            service = GuardedWriteService(s, org_id=payload.org_id, alert_sink=ALERT_SINK)
+            service = GuardedWriteService(s, org_id=identity.org_id, alert_sink=ALERT_SINK)
             try:
                 decision = service.record(
                     AuditWriteRequest(
                         action=payload.action,
-                        actor_id=payload.actor_id,
+                        actor_id=identity.actor_id,
                         target_type=payload.target_type,
                         target_id=payload.target_id,
                         reason=payload.reason,
-                        site_id=payload.site_id,
+                        site_id=identity.site_id,
                     )
                 )
             except ReasonRequiredError as exc:

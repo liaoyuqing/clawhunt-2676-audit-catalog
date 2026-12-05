@@ -9,7 +9,6 @@ import pytest
 from sqlalchemy import select
 
 from audit_catalog.gate import (
-    MIN_REASON_LENGTH,
     AuditEvent,
     AuditWriteRequest,
     GuardedWriteService,
@@ -120,13 +119,16 @@ def test_blank_reason_counts_as_missing(session, seeded, blank):
     assert _events(session) == []
 
 
-def test_too_short_reason_is_rejected(session, seeded):
+@pytest.mark.parametrize("reason", ["改", "改价", "改价格"])
+def test_short_but_present_reason_is_accepted(session, seeded, reason):
+    """AC3 rejects *missing* reasons only: a present one-character reason is valid."""
     service = _service(session)
-    with pytest.raises(ReasonRequiredError) as exc:
-        service.record(_request("contract.amount.update", reason="改"))
-    session.rollback()
-    assert f"shorter than {MIN_REASON_LENGTH}" in str(exc.value)
-    assert _events(session) == []
+    decision = service.record(_request("contract.amount.update", reason=reason))
+    session.commit()
+    assert decision.accepted is True
+    assert decision.registered is True
+    [event] = _events(session)
+    assert event.reason == reason
 
 
 def test_action_not_requiring_reason_accepts_none(session, seeded):

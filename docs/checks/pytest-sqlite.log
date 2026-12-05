@@ -1,13 +1,13 @@
 ﻿
 PS> python -m pytest -v --no-header -p no:warnings
 ============================= test session starts =============================
-collected 60 items
+collected 67 items
 
-tests\test_api.py .....                                                  [  8%]
-tests\test_catalog_yaml.py ...................................           [ 66%]
+tests\test_api.py ..........                                             [ 14%]
+tests\test_catalog_yaml.py ...................................           [ 67%]
 tests\test_negative_control.py ...                                       [ 71%]
 tests\test_properties.py ...                                             [ 76%]
-tests\test_write_guard.py ..............                                 [100%]
+tests\test_write_guard.py ................                               [100%]
 
-======================= 60 passed in 211.46s (0:03:31) ========================
+======================= 67 passed in 104.87s (0:01:44) ========================
 EXITCODE=0

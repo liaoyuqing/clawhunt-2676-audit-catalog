@@ -11,7 +11,10 @@ AC2 | 未登记写入是否仍落库并标记 | 落库且 registered=false | 落
 AC2 | 已登记 action 是否不告警 | 无 unregistered 警告 | 无 | tests/test_write_guard.py::test_registered_action_logs_no_unregistered_warning
 AC3 | 需原因操作缺原因是否拒写 | 抛 ReasonRequiredError 且不落库 | 抛出，persisted_events 未增加 | docs/checks/ac-runtime.log
 AC3 | 空白/纯空格原因是否等同缺失 | 拒绝 | 拒绝（normalize 后为空） | tests/test_write_guard.py::test_blank_reason_counts_as_missing（4 个参数化用例）
-AC3 | 过短原因是否拒绝 | 拒绝（<4 字符） | 拒绝 | tests/test_write_guard.py::test_too_short_reason_is_rejected
+AC3 | 短但存在的原因是否接受 | 放行并入库（无长度下限） | 放行，reason 原样入库 | tests/test_write_guard.py::test_short_but_present_reason_is_accepted（3 个参数化用例）
+HTTP | 缺 X-Actor-Id 头 | 401 + identity_required 且不落库 | 401，事件数不变 | tests/test_api.py::test_missing_actor_header_returns_401_and_writes_nothing
+HTTP | 请求体伪造 org_id | 被忽略，仍用头里的 org | 忽略 | tests/test_api.py::test_body_identity_is_ignored_and_cannot_forge_another_org
+HTTP | 头不是合法 UUID | 401 | 401 | tests/test_api.py::test_malformed_identity_header_returns_401
 AC3 | 不需原因的操作是否放行 | 放行且 reason 为空 | 放行，reason=None | tests/test_write_guard.py::test_action_not_requiring_reason_accepts_none
 ALERT | 高危操作是否触发实时告警 | alert_fired=true 且 sink 收到 | 触发，sink 收到 1 条 | tests/test_write_guard.py::test_realtime_alert_fires_only_for_flagged_actions
 REVERSE | 把 requires_reason 改成 false 后同一写入是否放行 | 放行（证明判定来自目录数据） | 放行 | tests/test_negative_control.py::test_disabling_requires_reason_makes_the_same_write_pass

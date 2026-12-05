@@ -81,6 +81,9 @@ def main() -> int:
             print(f"rejected code={exc.code} action={exc.action} message={exc}")
         events = s.scalars(select(AuditEvent)).all()
         print(f"persisted_events={len(events)} rejected_persisted={len(events) != 1}")
+        short = service.record(request("member.phone.view_plain", reason="查"))
+        s.commit()
+        print(f"short_reason_accepted={short.accepted} reason_stored={s.get(AuditEvent, short.event_id).reason!r}")
 
         print("== alerts ==")
         hot = service.record(request("contract.amount.update", reason="客户合同补充协议调整金额"))

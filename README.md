@@ -76,7 +76,8 @@ python -m pytest -q
 
 `GuardedWriteService.record(request)` 的顺序是：查目录 → 未登记则 `logger.warning` 并标记
 `registered=False`（事件照常落库，`warnings=("unregistered_action",)`）→ 若该操作要求原因而原因为空
-（含全空白）或去空白后短于 4 字符，抛 `ReasonRequiredError`，**不写任何事件** → 需要告警的操作写事件后
+（含全空白、全角空格、换行制表）对应该操作为「缺失」，抛 `ReasonRequiredError`，**不写任何事件**；
+原因不做长度下限，只要去空白后非空即通过（单字原因同样接受）→ 需要告警的操作写事件后
 触发 `AlertSink`（HTTP 层返回 201 + `alert_fired=true`）。
 
 ```python
@@ -92,8 +93,8 @@ decision = service.record(AuditWriteRequest(
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/healthz` | 存活探针 |
-| GET | `/api/v1/audit/catalog?org_id=` | 列当前组织生效目录 |
-| POST | `/api/v1/audit/events` | 受控写入；缺原因返回 422，未登记返回 201 + `warnings` |
+| GET | `/api/v1/audit/catalog` | 列当前组织生效目录（org 取自 `X-Org-Id` 头） |
+| POST | `/api/v1/audit/events` | 受控写入；缺原因 422，未登记 201 + `warnings`，缺身份头 401 `identity_required` |
 
 ## 对接点（接口桩）
 
@@ -102,8 +103,12 @@ decision = service.record(AuditWriteRequest(
 - **实时告警**：`audit_catalog/gate.py` 的 `AlertSink` 协议与 `InMemoryAlertSink`。真实通道
   （Redis 发布 / 消息队列 / 告警中心 webhook）由宿主注入，`GuardedWriteService(alert_sink=...)` 即完成对接，
   业务代码无需改动。
-- **身份与组织**：HTTP 层从请求体收 `org_id/site_id/actor_id`，假定由上游鉴权网关注入；
-  接入真实登录态时应改为从令牌解析，替换 `AuditWriteIn` 的这三个字段。
+- **身份与组织（已实现，不再从请求体收）**：服务本身不做登录，身份一律来自上游鉴权网关注入的三个可信请求头
+  `X-Org-Id` / `X-Site-Id` / `X-Actor-Id`，由 `audit_catalog/api.py` 的 `current_identity` 依赖解析；
+  任一缺失或不是合法 UUID 直接 401 `identity_required`，请求不会进入写路径。请求体 `AuditWriteIn` 只描述
+  「发生了什么」（action / target_type / target_id / reason），即使塞进 `org_id` 也会被忽略。
+  **部署要求**：网关必须在转发前剥离外部传入的同名头，否则伪造头可穿透；本服务只信任被剥离后的头，
+  不校验令牌本身。
 - **审计投递下游**：事件写入 `audit_events` 表，若后续有独立的审计查询服务，按 `audit_events` 的列直接对接。
 
 ## 证据

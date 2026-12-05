@@ -15,8 +15,6 @@ from audit_catalog.catalog import Base, CatalogRepository, Sensitivity
 
 logger = logging.getLogger("audit_catalog.gate")
 
-MIN_REASON_LENGTH = 4
-
 
 class AuditRejected(Exception):
     """Base class for writes the guard refuses to persist."""
@@ -102,7 +100,7 @@ def _utcnow() -> datetime:
 
 
 def normalize_reason(reason: str | None) -> str | None:
-    """Trim; treat blank strings as absent so "'   '" cannot satisfy a requirement."""
+    """Trim; treat blank strings as absent so a whitespace-only reason cannot satisfy a requirement."""
     if reason is None:
         return None
     cleaned = reason.strip()
@@ -140,21 +138,9 @@ class GuardedWriteService:
             )
 
         reason = normalize_reason(request.reason)
-        if row is not None and row.requires_reason:
-            if reason is None:
-                logger.warning("rejected audit write for %r: reason is required but missing", request.action)
-                raise ReasonRequiredError(request.action, row.display_name, "reason is required but missing")
-            if len(reason) < MIN_REASON_LENGTH:
-                logger.warning(
-                    "rejected audit write for %r: reason shorter than %d characters",
-                    request.action,
-                    MIN_REASON_LENGTH,
-                )
-                raise ReasonRequiredError(
-                    request.action,
-                    row.display_name,
-                    f"reason shorter than {MIN_REASON_LENGTH} characters after trimming",
-                )
+        if row is not None and row.requires_reason and reason is None:
+            logger.warning("rejected audit write for %r: reason is required but missing", request.action)
+            raise ReasonRequiredError(request.action, row.display_name, "reason is required but missing")
 
         event = AuditEvent(
             org_id=self.org_id,

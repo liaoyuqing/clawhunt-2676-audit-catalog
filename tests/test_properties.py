@@ -26,7 +26,13 @@ BLANKS = st.text(alphabet=" \t\n\u3000", min_size=0, max_size=6)
 # The database session is intentionally shared across generated inputs: each
 # example only reads the catalog and appends, so state does not leak between them.
 SHARED = [HealthCheck.function_scoped_fixture]
-MESSY_ACTION = st.text(alphabet=st.characters(blacklist_categories=("Cs",)), min_size=1, max_size=40)
+# NUL is excluded because PostgreSQL text columns reject U+0000 while SQLite accepts it;
+# the guard itself does not care, so the property should stay on storable strings.
+MESSY_ACTION = st.text(
+    alphabet=st.characters(blacklist_categories=("Cs",), blacklist_characters="\x00"),
+    min_size=1,
+    max_size=40,
+)
 
 
 def _service(session) -> GuardedWriteService:
