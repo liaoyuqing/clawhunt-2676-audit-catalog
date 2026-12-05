@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import enum
+import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -14,6 +15,8 @@ from sqlalchemy import Boolean, DateTime, Enum, Index, String, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+
+logger = logging.getLogger("audit_catalog.catalog")
 
 
 class Base(DeclarativeBase):
@@ -105,7 +108,7 @@ class BulkLoadResult:
     total: int
     created: int
     updated: int
-    deactivated: int
+    deactivated: tuple[str, ...] = ()
     entries: list[CatalogEntry] = field(default_factory=list)
 
 
@@ -192,21 +195,15 @@ class CatalogRepository:
         return self.session.scalars(stmt).all()
 
 
-def sync_catalog_table(
+def upsert_entries(
     session: Session,
     entries: Iterable[CatalogEntry],
     *,
     org_id: uuid.UUID,
     site_id: uuid.UUID,
     actor_id: uuid.UUID,
-    deactivate_missing: bool = True,
-) -> BulkLoadResult:
-    """Upsert entries into audit_catalog; missing rows are soft-deleted when asked."""
-    entries = list(entries)
-    repo = CatalogRepository(session)
-    existing = {row.action for row in repo.list_active(org_id)}
-    created = sum(1 for entry in entries if entry.action not in existing)
-    updated = len(entries) - created
+) -> None:
+    """Write every entry with one statement per row; the conflict target is explicit."""
     statement = _upsert_statement(session)
     for entry in entries:
         session.execute(statement.values(
@@ -228,13 +225,56 @@ def sync_catalog_table(
                 "deleted_at": None,
             },
         ))
-    deactivated = 0
-    if deactivate_missing:
-        keep = {e.action for e in entries}
-        for row in repo.list_active(org_id):
-            if row.action not in keep:
-                row.deleted_at = _utcnow()
-                row.updated_at = _utcnow()
-                deactivated += 1
+
+
+def deactivate_absent_actions(
+    session: Session,
+    entries: Iterable[CatalogEntry],
+    *,
+    org_id: uuid.UUID,
+) -> tuple[str, ...]:
+    """Soft-delete active rows absent from the YAML, naming them before the write."""
+    keep = {entry.action for entry in entries}
+    repo = CatalogRepository(session)
+    doomed = [row for row in repo.list_active(org_id) if row.action not in keep]
+    if not doomed:
+        return ()
+    names = ", ".join(sorted(row.action for row in doomed))
+    logger.warning("deactivating %d catalog rows not present in YAML: %s", len(doomed), names)
+    deactivated = tuple(sorted(row.action for row in doomed))
+    for row in doomed:
+        row.deleted_at = _utcnow()
+        row.updated_at = _utcnow()
+    return deactivated
+
+
+def sync_catalog_table(
+    session: Session,
+    entries: Iterable[CatalogEntry],
+    *,
+    org_id: uuid.UUID,
+    site_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    deactivate_missing: bool = False,
+) -> BulkLoadResult:
+    """Upsert entries inside the caller's transaction; nothing is committed here.
+
+    Missing rows are kept by default. Soft-deleting them needs an explicit
+    ``deactivate_missing=True``: the doomed actions are logged first and echoed back in
+    ``BulkLoadResult.deactivated`` so the caller can audit or undo them. Any error raises
+    before commit, so the caller's rollback drops the whole batch.
+    """
+    entries = list(entries)
+    repo = CatalogRepository(session)
+    existing = {row.action for row in repo.list_active(org_id)}
+    created = sum(1 for entry in entries if entry.action not in existing)
+    updated = len(entries) - created
+    upsert_entries(session, entries, org_id=org_id, site_id=site_id, actor_id=actor_id)
+    deactivated = (
+        deactivate_absent_actions(session, entries, org_id=org_id) if deactivate_missing else ()
+    )
     session.flush()
-    return BulkLoadResult(total=len(entries), created=created, updated=updated, deactivated=deactivated, entries=entries)
+    return BulkLoadResult(
+        total=len(entries), created=created, updated=updated,
+        deactivated=deactivated, entries=entries,
+    )

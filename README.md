@@ -16,21 +16,29 @@ audit_catalog/
   cli.py                  # python -m audit_catalog.cli check|load
   db.py                   # 引擎/会话工厂（只读环境变量）
 alembic/versions/         # 0001_create_audit_catalog
-tests/                    # 108 个用例（含 property-based、并发、日志脱敏、静态加密、upsert 方言）
+tests/                    # 113 个用例（含 property-based、并发、日志脱敏、静态加密、upsert 方言、目录同步安全）
 docs/checks/              # 真实运行日志（pytest / alembic / CLI / AC 演示）
 scripts/demo_ac.py        # 逐 AC 的证据脚本，输出 docs/checks/ac-runtime.log
 ```
 
 ## 依赖与运行
 
-Python 3.11+；`SQLAlchemy 2`、`pydantic 2`、`PyYAML`、`alembic`、`fastapi`、`cryptography`（AES-GCM；测试另需 `pytest`、`httpx`）。
+Python 3.11+；`SQLAlchemy 2`、`pydantic 2`、`PyYAML`、`alembic`、`fastapi`、`cryptography`（AES-GCM；测试另需 `pytest`、`httpx`、`hypothesis`）。
+
+**运行与测试都不需要安装本包**：装好依赖后把仓库根放进 `PYTHONPATH` 即可。`pyproject.toml` 只声明元数据与
+可选安装（`pip install -e .` 能用，但不是前提条件）。
 
 ```powershell
-python -m pip install -e ".[test]"
+python -m pip install fastapi sqlalchemy pyyaml pytest alembic cryptography httpx hypothesis
+$env:PYTHONPATH = "."
 python -m pytest -q                     # 默认 SQLite 内存库，离线可跑
 python -m audit_catalog.cli check       # 只校验 YAML 字段与条目数
+python -m alembic upgrade head          # 建表（连接串见下）
 python -m uvicorn audit_catalog.api:app --port 8801
 ```
+
+这条「不装包」路径由 `scripts/run_pythonpath_check.ps1` 现场验证：它建一个临时 venv、只从 PyPI 装上面这些依赖、
+再以 `PYTHONPATH=.` 跑全量，输出留在 `docs/checks/pytest-pythonpath.log`。
 
 `check` 的预期输出：
 
@@ -71,7 +79,10 @@ python -m pytest -q
 | `realtime_alert` | 是否触发实时告警 | bool |
 
 加载器对重复 `action`、未知敏感级、非布尔标志、缺字段一律抛 `CatalogFormatError`，不做静默兜底；
-`sync_catalog_table` 以 `(org_id, action)` 为键 upsert，配置里被删掉的行软删除（`deleted_at` 置值）而不是物理删除。
+`sync_catalog_table` 以 `(org_id, action)` 为键 upsert；配置里被删掉的行**默认保留**，只有显式
+`deactivate_missing=True`（CLI 上要加 `--deactivate-missing`）才软删除（`deleted_at` 置值），且软删前先
+逐条打印将被删的 action 名，名单同时通过 `BulkLoadResult.deactivated` 回带给调用方。整个同步不 commit，
+在调用方事务内完成，中途报错由调用方一次 rollback 全量撤销。
 
 同步用单语句 `INSERT ... ON CONFLICT (org_id, action) DO UPDATE`（PostgreSQL 与 SQLite 双支持），
 不做「先查后写」，因此两个会话同时 load 也不会撞唯一索引：冲突由数据库自己消解，最终每 action 恰好一行。
@@ -88,7 +99,7 @@ python -m pytest -q
 `tests/test_upsert_dialect.py`（6 例：编译出的 SQL 含 `ON CONFLICT (org_id, action)` 且目标里没有
 `site_id`、PG 同一目标、同 action 不同 site 被吸收成一行且 `site_id` 被刷新、`inspect` 断言表里确有
 `site_id` 列而唯一索引是 `(org_id, action)`、整目录连跑两次、以及「去掉冲突目标的普通 INSERT 仍然撞
-唯一约束」的反向对照）；`tests/test_concurrency.py`（3 例：连续整目录 load、重载 `created=0`、SQLite 上
+唯一约束」的反向对照）；`tests/test_concurrency.py`（4 例：连续整目录 load、重载 `created=0`、SQLite 上
 两个 session 交错 upsert 同 action、PostgreSQL 上两线程 `Barrier` 真并发）。命令与输出见
 `docs/checks/pytest-sqlite-upsert.log`。
 
@@ -182,9 +193,14 @@ decision = service.record(AuditWriteRequest(
   次要边界问题，不再是跨租户隔离的唯一依赖。本服务不校验用户令牌本身。
 - **审计投递下游**：事件写入 `audit_events` 表，若后续有独立的审计查询服务，按 `audit_events` 的列直接对接。
 
+> 身份头的唯一信任根是网关：`require_gateway_secret` 用 `secrets.compare_digest` 校验网关共享密钥
+> （支持 `AUDIT_GATEWAY_SECRETS` 多值热轮换），未配置或全不匹配一律 401 fail-closed；网关必须剥除外部传入的
+> `X-Org-Id`/`X-Site-Id`/`X-Actor-Id`。本服务不校验终端用户令牌，这是与工单一致的边界。
+
 ## 证据
 
 `docs/checks/` 下的日志都是本机真实运行输出：`pytest-sqlite.log`、`pytest-pg16.log`（PostgreSQL 16.16）、
 `pytest-sqlite-upsert.log`（upsert 方言专项）、`pytest-privacy-at-rest.log`（静态加密专项）、
+`pytest-catalog-sync.log`（目录同步安全专项）、`pytest-pythonpath.log`（不装包、只用 PYTHONPATH 的评审路径）、
 `alembic-pg16.log`（upgrade→downgrade→upgrade→current→check 五步全 0）、`cli-load-pg16.log`（首次 created=26、二次 updated=26）、
 `ac-runtime.log`（AC1/AC2/AC3 逐条现场输出）。每个文件的产生命令见 `docs/checks/README.md`。

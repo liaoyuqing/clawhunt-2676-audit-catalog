@@ -1,10 +1,18 @@
 ﻿
 PS> python -m pytest tests/test_upsert_dialect.py tests/test_concurrency.py -v --no-header -p no:warnings
 ============================= test session starts =============================
-collected 10 items
+collecting ... collected 10 items
 
-tests\test_upsert_dialect.py ......                                      [ 60%]
-tests\test_concurrency.py ..s.                                           [100%]
+tests/test_upsert_dialect.py::test_sqlite_conflict_target_is_org_and_action PASSED [ 10%]
+tests/test_upsert_dialect.py::test_postgres_compiles_to_the_same_explicit_target PASSED [ 20%]
+tests/test_upsert_dialect.py::test_row_with_other_site_id_is_absorbed_by_same_org_action PASSED [ 30%]
+tests/test_upsert_dialect.py::test_audit_catalog_has_site_id_column_and_org_action_unique_index PASSED [ 40%]
+tests/test_upsert_dialect.py::test_back_to_back_loads_on_sqlite_never_raise PASSED [ 50%]
+tests/test_upsert_dialect.py::test_plain_insert_without_conflict_target_still_violates_on_sqlite PASSED [ 60%]
+tests/test_concurrency.py::test_back_to_back_loads_never_raise_integrity_error PASSED [ 70%]
+tests/test_concurrency.py::test_reload_after_overlap_still_reports_no_creates PASSED [ 80%]
+tests/test_concurrency.py::test_interleaved_sessions_on_sqlite_keep_one_row SKIPPED [ 90%]
+tests/test_concurrency.py::test_concurrent_loads_on_postgres_commit_without_collision PASSED [100%]
 
-======================== 9 passed, 1 skipped in 16.80s ========================
+======================== 9 passed, 1 skipped in 17.44s ========================
 EXITCODE=0

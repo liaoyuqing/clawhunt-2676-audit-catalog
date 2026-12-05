@@ -49,6 +49,12 @@ if ($Sqlite) {
     $privacyLog = Join-Path $checks "pytest-privacy-at-rest.log"
     Set-Content -Path $privacyLog -Value "" -Encoding utf8
     Step $privacyLog "encryption at rest on SQLite" @("-m", "pytest", "tests/test_privacy_at_rest.py", "-v", "--no-header", "-p", "no:warnings")
+
+    # Catalog sync safety, isolated: default keeps rows, opt-in soft-delete reports first, all-or-nothing.
+    $syncLog = Join-Path $checks "pytest-catalog-sync.log"
+    Set-Content -Path $syncLog -Value "" -Encoding utf8
+    Step $syncLog "catalog sync safety on SQLite" @("-m", "pytest", "tests/test_catalog_sync_safety.py", "tests/test_catalog_yaml.py", "-v", "--no-header", "-p", "no:warnings")
+
 }
 
 if ($Pg) {

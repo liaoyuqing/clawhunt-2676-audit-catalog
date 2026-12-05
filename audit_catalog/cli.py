@@ -59,10 +59,13 @@ def cmd_load(args: argparse.Namespace) -> int:
             org_id=uuid.UUID(args.org),
             site_id=uuid.UUID(args.site),
             actor_id=uuid.UUID(args.actor),
-            deactivate_missing=not args.keep_missing,
+            deactivate_missing=args.deactivate_missing,
         )
         session.commit()
-    print(f"loaded {result.total} entries: created={result.created} updated={result.updated} deactivated={result.deactivated}")
+    print(
+        f"loaded {result.total} entries: created={result.created} updated={result.updated} "
+        f"deactivated={len(result.deactivated)}" + (f" {list(result.deactivated)}" if result.deactivated else "")
+    )
     print(_summary(entries))
     print(f"levels={Sensitivity.NORMAL.value},{Sensitivity.SENSITIVE.value},{Sensitivity.HIGH_RISK.value}")
     print("AUDIT EVENT TABLE:", AuditEvent.__tablename__)
@@ -84,7 +87,11 @@ def build_parser() -> argparse.ArgumentParser:
     load.add_argument("--site", required=True)
     load.add_argument("--actor", required=True)
     load.add_argument("--database-url", default=None)
-    load.add_argument("--keep-missing", action="store_true", help="do not soft-delete rows absent from the YAML")
+    load.add_argument(
+        "--deactivate-missing",
+        action="store_true",
+        help="soft-delete catalog rows absent from the YAML (off by default)",
+    )
     load.set_defaults(func=cmd_load)
     return parser
 

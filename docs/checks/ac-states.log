@@ -52,4 +52,9 @@ PRIVACY | 无 AUDIT_FIELD_KEY 时行为 | 明文存储 + 一条 WARNING | 明文
 PRIVACY | 密文是否绑定 org/action/column | 跨行搬运后读取抛 InvalidTag/ValueError | InvalidTag | tests/test_privacy_at_rest.py::test_ciphertext_is_bound_to_org_action_column
 PRIVACY | 历史明文行是否兼容 | 开启加密后按明文原样返回 | 原样返回，is_encrypted 为 False | tests/test_privacy_at_rest.py::test_legacy_plaintext_rows_still_readable
 PRIVACY | 同一明文两次加密是否不同 | 不同（每次新 nonce） | 不同 | tests/test_privacy_at_rest.py::test_same_plaintext_yields_different_ciphertext
-TOTAL | 用例总数与退出码 | 全绿 EXIT=0 | 107 passed, 1 skipped（SQLite）/ 107 passed, 1 skipped（PG16.16），收集 108 例 | docs/checks/pytest-sqlite.log / docs/checks/pytest-pg16.log
+AC2 | 未登记写入在严格模式外是否仍只告警不拒 | 默认写入 + 告警，只有显式开关才 409 | 默认 accepted=True 且三处可见；AUDIT_STRICT_UNREGISTERED=1 才 409 | tests/test_write_guard.py::test_unregistered_action_warns_and_is_recorded_everywhere
+SYNC | 目录里缺失的 action 是否默认被软删 | 默认不删（仅 upsert） | deactivated=()，行仍在 | tests/test_catalog_sync_safety.py::test_missing_rows_are_kept_by_default
+SYNC | 显式 deactivate_missing=True 的行为 | 软删并把 action 名单回带 | deactivated=('b.absent',)，list_active 少 1 行 | tests/test_catalog_sync_safety.py::test_deactivate_missing_true_soft_deletes_and_reports
+SYNC | 软删是否先告警再改行 | 日志先出，此时行仍 active | seen[0] 含 b.absent，之后才 deleted_at | tests/test_catalog_sync_safety.py::test_deactivate_reports_before_deleting
+SYNC | 批中失败是否整体回滚 | 无半成品目录 | 首行已写、回滚后恢复原状 | tests/test_catalog_sync_safety.py::test_sync_rolls_back_as_a_whole_on_error
+TOTAL | 用例总数与退出码 | 全绿 EXIT=0 | 112 passed, 1 skipped（SQLite）/ 112 passed, 1 skipped（PG16.16），收集 113 例 | docs/checks/pytest-sqlite.log / docs/checks/pytest-pg16.log

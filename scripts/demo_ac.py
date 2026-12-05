@@ -139,6 +139,18 @@ def main() -> int:
         print(f"read_back_verbatim={opened.reason == '13800001234 客户要求改价'} target_read_back={opened.target_id!r}")
         del os.environ["AUDIT_FIELD_KEY"]
 
+        print("== sync safety ==")
+        keep_default = sync_catalog_table(
+            s, entries[:-1], org_id=ORG, site_id=SITE, actor_id=ACTOR
+        )
+        s.commit()
+        print(f"default deactivated={len(keep_default.deactivated)} rows_kept={len(CatalogRepository(s).list_active(ORG))}")
+        asked = sync_catalog_table(
+            s, entries[:-1], org_id=ORG, site_id=SITE, actor_id=ACTOR, deactivate_missing=True
+        )
+        s.commit()
+        print(f"explicit opt-in deactivated={list(asked.deactivated)} rows_left={len(CatalogRepository(s).list_active(ORG))}")
+
         print("== alerts ==")
         hot = service.record(request("contract.amount.update", reason="客户合同补充协议调整金额"))
         quiet = service.record(request("audit.log.view"))

@@ -20,4 +20,3 @@ packages = ["audit_catalog"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"

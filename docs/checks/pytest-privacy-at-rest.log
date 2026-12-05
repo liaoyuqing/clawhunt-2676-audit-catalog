@@ -1,9 +1,15 @@
 ﻿
 PS> python -m pytest tests/test_privacy_at_rest.py -v --no-header -p no:warnings
 ============================= test session starts =============================
-collected 7 items
+collecting ... collected 7 items
 
-tests\test_privacy_at_rest.py .......                                    [100%]
+tests/test_privacy_at_rest.py::test_reason_is_ciphertext_in_raw_sql_but_reads_back_verbatim PASSED [ 14%]
+tests/test_privacy_at_rest.py::test_target_id_encrypted_at_rest PASSED   [ 28%]
+tests/test_privacy_at_rest.py::test_without_key_plaintext_and_warns PASSED [ 42%]
+tests/test_privacy_at_rest.py::test_ciphertext_is_bound_to_org_action_column PASSED [ 57%]
+tests/test_privacy_at_rest.py::test_legacy_plaintext_rows_still_readable PASSED [ 71%]
+tests/test_privacy_at_rest.py::test_round_trip_helpers_and_key_derivation PASSED [ 85%]
+tests/test_privacy_at_rest.py::test_same_plaintext_yields_different_ciphertext PASSED [100%]
 
-============================== 7 passed in 1.03s ==============================
+============================== 7 passed in 1.42s ==============================
 EXITCODE=0

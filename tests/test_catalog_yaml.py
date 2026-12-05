@@ -140,12 +140,27 @@ def test_reload_is_idempotent(session, seeded):
     assert len(CatalogRepository(session).list_active(ORG_ID)) == seeded["result"].total
 
 
-def test_removed_action_is_soft_deleted(session, seeded):
+def test_removed_action_is_kept_unless_explicitly_deactivated(session, seeded):
     kept = [e for e in seeded["entries"] if e.action != "lead.recycle"]
     result = sync_catalog_table(
         session, kept, org_id=ORG_ID, site_id=SITE_ID, actor_id=ACTOR_ID
     )
     session.commit()
-    assert result.deactivated == 1
+    assert result.deactivated == ()
+    assert CatalogRepository(session).get(ORG_ID, "lead.recycle") is not None
+
+
+def test_removed_action_is_soft_deleted_when_asked(session, seeded):
+    kept = [e for e in seeded["entries"] if e.action != "lead.recycle"]
+    result = sync_catalog_table(
+        session,
+        kept,
+        org_id=ORG_ID,
+        site_id=SITE_ID,
+        actor_id=ACTOR_ID,
+        deactivate_missing=True,
+    )
+    session.commit()
+    assert result.deactivated == ("lead.recycle",)
     assert CatalogRepository(session).get(ORG_ID, "lead.recycle") is None
 

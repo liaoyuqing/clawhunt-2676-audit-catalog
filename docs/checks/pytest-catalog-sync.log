@@ -1,0 +1,48 @@
+﻿
+PS> python -m pytest tests/test_catalog_sync_safety.py tests/test_catalog_yaml.py -v --no-header -p no:warnings
+============================= test session starts =============================
+collecting ... collected 40 items
+
+tests/test_catalog_sync_safety.py::test_missing_rows_are_kept_by_default PASSED [  2%]
+tests/test_catalog_sync_safety.py::test_deactivate_missing_true_soft_deletes_and_reports PASSED [  5%]
+tests/test_catalog_sync_safety.py::test_sync_rolls_back_as_a_whole_on_error PASSED [  7%]
+tests/test_catalog_sync_safety.py::test_deactivate_reports_before_deleting PASSED [ 10%]
+tests/test_catalog_yaml.py::test_yaml_has_at_least_twenty_entries PASSED [ 12%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[member.phone.view_plain] PASSED [ 15%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[member.contact.export] PASSED [ 17%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[data.bulk_export] PASSED [ 20%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[data.bulk_import] PASSED [ 22%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[rbac.permission.grant] PASSED [ 25%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[rbac.permission.revoke] PASSED [ 27%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[rbac.role.create] PASSED [ 30%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[member.org.delete] PASSED [ 32%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[member.org.suspend] PASSED [ 35%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[member.org.transfer] PASSED [ 37%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[contract.amount.update] PASSED [ 40%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[contract.sign_date.update] PASSED [ 42%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[contract.terminate] PASSED [ 45%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[pricing.rule.update] PASSED [ 47%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[pricing.discount.override] PASSED [ 50%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[account.disable] PASSED [ 52%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[account.delete] PASSED [ 55%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[account.password.reset] PASSED [ 57%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[audit.retention.update] PASSED [ 60%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[audit.log.delete] PASSED [ 62%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[audit.log.view] PASSED [ 65%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[audit.log.export] PASSED [ 67%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[knowledge.sop.publish] PASSED [ 70%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[knowledge.doc.share_public] PASSED [ 72%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[lead.assign] PASSED [ 75%]
+tests/test_catalog_yaml.py::test_every_entry_has_complete_fields[lead.recycle] PASSED [ 77%]
+tests/test_catalog_yaml.py::test_named_sensitive_actions_are_covered PASSED [ 80%]
+tests/test_catalog_yaml.py::test_all_three_levels_and_both_flags_are_used PASSED [ 82%]
+tests/test_catalog_yaml.py::test_every_high_risk_action_requires_a_reason PASSED [ 85%]
+tests/test_catalog_yaml.py::test_loader_rejects_missing_field PASSED     [ 87%]
+tests/test_catalog_yaml.py::test_loader_rejects_unknown_level_and_duplicate PASSED [ 90%]
+tests/test_catalog_yaml.py::test_yaml_loads_into_table PASSED            [ 92%]
+tests/test_catalog_yaml.py::test_reload_is_idempotent PASSED             [ 95%]
+tests/test_catalog_yaml.py::test_removed_action_is_kept_unless_explicitly_deactivated PASSED [ 97%]
+tests/test_catalog_yaml.py::test_removed_action_is_soft_deleted_when_asked PASSED [100%]
+
+============================= 40 passed in 17.68s =============================
+EXITCODE=0
