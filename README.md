@@ -15,7 +15,7 @@ audit_catalog/
   cli.py                  # python -m audit_catalog.cli check|load
   db.py                   # 引擎/会话工厂（只读环境变量）
 alembic/versions/         # 0001_create_audit_catalog
-tests/                    # 60 个用例（含 3 组 hypothesis 属性用例）
+tests/                    # 73 个用例（含 property-based 与并发用例）
 docs/checks/              # 真实运行日志（pytest / alembic / CLI / AC 演示）
 scripts/demo_ac.py        # 逐 AC 的证据脚本，输出 docs/checks/ac-runtime.log
 ```
@@ -72,6 +72,10 @@ python -m pytest -q
 加载器对重复 `action`、未知敏感级、非布尔标志、缺字段一律抛 `CatalogFormatError`，不做静默兜底；
 `sync_catalog_table` 以 `(org_id, action)` 为键 upsert，配置里被删掉的行软删除（`deleted_at` 置值）而不是物理删除。
 
+同步用单语句 `INSERT ... ON CONFLICT (org_id, action) DO UPDATE`（PostgreSQL 与 SQLite 双支持），
+不做「先查后写」，因此两个会话同时 load 也不会撞唯一索引：冲突由数据库自己消解，最终每 action 恰好一行。
+并发行为由 `tests/test_concurrency.py` 覆盖（两 session 交替 load，断言无 `IntegrityError`、行数不变）。
+
 ## 写入守卫
 
 `GuardedWriteService.record(request)` 的顺序是：查目录 → 未登记则 `logger.warning` 并标记
@@ -94,7 +98,10 @@ decision = service.record(AuditWriteRequest(
 | --- | --- | --- |
 | GET | `/healthz` | 存活探针 |
 | GET | `/api/v1/audit/catalog` | 列当前组织生效目录（org 取自 `X-Org-Id` 头） |
-| POST | `/api/v1/audit/events` | 受控写入；缺原因 422，未登记 201 + `warnings`，缺身份头 401 `identity_required` |
+| POST | `/api/v1/audit/events` | 受控写入；缺原因 422，未登记 201 + `warnings`，缺身份头 401 `identity_required`，密码不对 401 `gateway_secret_required` |
+
+两个业务接口都要求 `X-Gateway-Secret` 头与服务端环境变量 `AUDIT_GATEWAY_SECRET` 一致（常量时间比较）。
+**未配置该环境变量时一律拒绝（fail-closed）**，不会退化成「不校验就放行」。
 
 ## 对接点（接口桩）
 
@@ -107,12 +114,12 @@ decision = service.record(AuditWriteRequest(
   `X-Org-Id` / `X-Site-Id` / `X-Actor-Id`，由 `audit_catalog/api.py` 的 `current_identity` 依赖解析；
   任一缺失或不是合法 UUID 直接 401 `identity_required`，请求不会进入写路径。请求体 `AuditWriteIn` 只描述
   「发生了什么」（action / target_type / target_id / reason），即使塞进 `org_id` 也会被忽略。
-  **部署要求**：网关必须在转发前剥离外部传入的同名头，否则伪造头可穿透；本服务只信任被剥离后的头，
-  不校验令牌本身。
+  身份头之外还有第二道闸门 `X-Gateway-Secret`（见上），**没有共享密钥就伪造不了身份**；剥离同名头退化为
+  次要边界问题，不再是跨租户隔离的唯一依赖。本服务不校验用户令牌本身。
 - **审计投递下游**：事件写入 `audit_events` 表，若后续有独立的审计查询服务，按 `audit_events` 的列直接对接。
 
 ## 证据
 
-`docs/checks/` 下的日志都是本机真实运行输出：`pytest-sqlite.log`（60 passed / 0）、`pytest-pg16.log`（PostgreSQL 16.16，60 passed / 0）、
+`docs/checks/` 下的日志都是本机真实运行输出：`pytest-sqlite.log`、`pytest-pg16.log`（PostgreSQL 16.16）、
 `alembic-pg16.log`（upgrade→downgrade→upgrade→current→check 五步全 0）、`cli-load-pg16.log`（首次 created=26、二次 updated=26）、
 `ac-runtime.log`（AC1/AC2/AC3 逐条现场输出）。每个文件的产生命令见 `docs/checks/README.md`。

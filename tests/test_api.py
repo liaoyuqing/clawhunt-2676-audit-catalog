@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -13,12 +14,24 @@ from audit_catalog.gate import AuditEvent
 from .conftest import ACTOR_ID, ORG_ID, SITE_ID
 
 
+GATEWAY_SECRET = "test-gateway-secret"
 _HEADER_NAMES = {"x_org_id": "X-Org-Id", "x_site_id": "X-Site-Id", "x_actor_id": "X-Actor-Id"}
 
 
+@pytest.fixture(autouse=True)
+def _gateway_secret(monkeypatch):
+    """Endpoints require the gateway secret; an unset secret must deny."""
+    monkeypatch.setenv("AUDIT_GATEWAY_SECRET", GATEWAY_SECRET)
+
+
 def _headers(**overrides: str | None) -> dict[str, str]:
-    """The three trusted headers the upstream gateway injects."""
-    headers = {"X-Org-Id": str(ORG_ID), "X-Site-Id": str(SITE_ID), "X-Actor-Id": str(ACTOR_ID)}
+    """The trusted headers the upstream gateway injects, secret included."""
+    headers = {
+        "X-Org-Id": str(ORG_ID),
+        "X-Site-Id": str(SITE_ID),
+        "X-Actor-Id": str(ACTOR_ID),
+        "X-Gateway-Secret": GATEWAY_SECRET,
+    }
     for key, value in overrides.items():
         if value is not None:
             headers[_HEADER_NAMES[key]] = value
@@ -170,3 +183,40 @@ def test_catalog_endpoint_requires_identity_headers():
     resp = client.get("/api/v1/audit/catalog")
     assert resp.status_code == 401
     assert resp.json()["detail"]["code"] == "identity_required"
+
+
+def test_missing_gateway_secret_config_denies_even_with_valid_identity(monkeypatch):
+    """An unset AUDIT_GATEWAY_SECRET must fail closed, not open."""
+    monkeypatch.delenv("AUDIT_GATEWAY_SECRET", raising=False)
+    client = TestClient(create_app())
+    resp = client.get("/api/v1/audit/catalog", headers=_headers())
+    assert resp.status_code == 401
+    assert resp.json()["detail"]["code"] == "gateway_secret_required"
+
+
+@pytest.mark.parametrize("secret", [None, "", "wrong-secret"])
+def test_gateway_secret_mismatch_returns_401(factory, seeded, secret):
+    headers = _headers()
+    if secret is None:
+        del headers["X-Gateway-Secret"]
+    else:
+        headers["X-Gateway-Secret"] = secret
+    client = TestClient(create_app(factory))
+    resp = client.post(
+        "/api/v1/audit/events",
+        json=_payload("member.org.delete", reason="会员企业退租，合同已终止"),
+        headers=headers,
+    )
+    assert resp.status_code == 401
+    assert resp.json()["detail"]["code"] == "gateway_secret_required"
+    assert _events(factory) == []
+
+
+def test_gateway_secret_present_returns_201(factory, seeded):
+    client = TestClient(create_app(factory))
+    resp = client.post(
+        "/api/v1/audit/events",
+        json=_payload("member.org.delete", reason="会员企业退租，合同已终止"),
+        headers=_headers(),
+    )
+    assert resp.status_code == 201

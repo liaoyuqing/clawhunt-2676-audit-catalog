@@ -8,7 +8,7 @@ modules=10 created=26
   account.password.reset | 重置账号密码 | 账号中心 | sensitive | reason=True | alert=False
 == AC2 ==
 WARNING audit_catalog.gate audit action 'legacy.unknown.action' is not registered in audit_catalog (org=11111111-1111-4111-8111-111111111111); recorded as unregistered
-WARNING audit_catalog.gate audit event 62953fcb-1ca8-4bca-893d-eab0808703db persisted with unregistered action 'legacy.unknown.action'
+WARNING audit_catalog.gate audit event 3272b0f5-d89f-47a9-b050-ec6bec7dd318 persisted with unregistered action 'legacy.unknown.action'
 action=legacy.unknown.action accepted=True registered=False warnings=('unregistered_action',)
 == AC3 ==
 WARNING audit_catalog.gate rejected audit write for 'member.phone.view_plain': reason is required but missing

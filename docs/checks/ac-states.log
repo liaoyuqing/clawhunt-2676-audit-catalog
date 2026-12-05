@@ -25,4 +25,9 @@ HTTP | 未登记请求的状态码 | 201 + warnings | 201 | tests/test_api.py::t
 MIGRATE | Alembic 迁移是否可在 PG16 建表 | head 且两表存在 | 0001_create_audit_catalog (head) | docs/checks/alembic-pg16.log
 PROPERTY | 随机空白原因 / 随机未登记 action / 随机生成目录文档 | 不崩、判定与目录数据一致 | hypothesis 3 组属性用例通过 | tests/test_properties.py
 yaml-safety | 目录只解析白名单字段，不执行任意代码 | 仅 yaml.safe_load | audit_catalog/catalog.py::load_catalog_from_yaml
-TOTAL | 用例总数与退出码 | 全绿 EXIT=0 | 60 passed | docs/checks/pytest-sqlite.log / docs/checks/pytest-pg16.log
+GATE | 未设置 AUDIT_GATEWAY_SECRET 时请求 | 401 gateway_secret_required（默认拒绝） | 401 | tests/test_api.py::test_missing_gateway_secret_config_denies_even_with_valid_identity
+GATE | 密钥缺失/为空/错误 | 401 且零事件落库 | 401，事件数不变 | tests/test_api.py::test_gateway_secret_mismatch_returns_401（3 个参数化用例）
+GATE | 密钥齐全 | 201 | 201 | tests/test_api.py::test_gateway_secret_present_returns_201
+CONCURRENCY | 两个会话先后 load 目录 | 不撞唯一键、每 action 恰一行 | 无 IntegrityError，26 行 | tests/test_concurrency.py::test_back_to_back_loads_never_raise_integrity_error
+CONCURRENCY | PostgreSQL 上两线程 Barrier 同时 load | 同左（SQLite 上 skip） | 通过，26 行 | tests/test_concurrency.py::test_concurrent_loads_on_postgres_commit_without_collision
+TOTAL | 用例总数与退出码 | 全绿 EXIT=0 | 75 passed（SQLite）/ 75 passed（PG16.16） | docs/checks/pytest-sqlite.log / docs/checks/pytest-pg16.log

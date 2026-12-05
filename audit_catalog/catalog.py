@@ -11,6 +11,8 @@ from typing import Iterable, Sequence
 
 import yaml
 from sqlalchemy import Boolean, DateTime, Enum, Index, String, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 
@@ -67,6 +69,12 @@ class AuditCatalog(Base):
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _upsert_statement(session: Session):
+    """Pick the dialect INSERT so `ON CONFLICT (org_id, action) DO UPDATE` works on both."""
+    module = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+    return module(AuditCatalog)
 
 
 @dataclass(frozen=True)
@@ -189,33 +197,29 @@ def sync_catalog_table(
     """Upsert entries into audit_catalog; missing rows are soft-deleted when asked."""
     entries = list(entries)
     repo = CatalogRepository(session)
-    created = updated = 0
+    existing = {row.action for row in repo.list_active(org_id)}
+    created = sum(1 for entry in entries if entry.action not in existing)
+    updated = len(entries) - created
+    statement = _upsert_statement(session)
     for entry in entries:
-        row = repo.get(org_id, entry.action)
-        if row is None:
-            row = AuditCatalog(
-                org_id=org_id,
-                site_id=site_id,
-                action=entry.action,
-                display_name=entry.display_name,
-                module=entry.module,
-                sensitivity=entry.sensitivity,
-                requires_reason=entry.requires_reason,
-                realtime_alert=entry.realtime_alert,
-                created_at=_utcnow(),
-                created_by=actor_id,
-                updated_at=_utcnow(),
-            )
-            session.add(row)
-            created += 1
-        else:
-            row.display_name = entry.display_name
-            row.module = entry.module
-            row.sensitivity = entry.sensitivity
-            row.requires_reason = entry.requires_reason
-            row.realtime_alert = entry.realtime_alert
-            row.updated_at = _utcnow()
-            updated += 1
+        session.execute(statement.values(
+            id=uuid.uuid4(), org_id=org_id, site_id=site_id, action=entry.action,
+            display_name=entry.display_name, module=entry.module,
+            sensitivity=entry.sensitivity, requires_reason=entry.requires_reason,
+            realtime_alert=entry.realtime_alert, created_at=_utcnow(),
+            created_by=actor_id, updated_at=_utcnow(), deleted_at=None,
+        ).on_conflict_do_update(
+            index_elements=[AuditCatalog.org_id, AuditCatalog.action],
+            set_={
+                "display_name": entry.display_name,
+                "module": entry.module,
+                "sensitivity": entry.sensitivity,
+                "requires_reason": entry.requires_reason,
+                "realtime_alert": entry.realtime_alert,
+                "updated_at": _utcnow(),
+                "deleted_at": None,
+            },
+        ))
     deactivated = 0
     if deactivate_missing:
         keep = {e.action for e in entries}

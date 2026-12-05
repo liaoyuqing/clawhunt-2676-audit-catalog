@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ from audit_catalog.gate import (
 ALERT_SINK = InMemoryAlertSink()
 
 IDENTITY_HEADERS = ("X-Org-Id", "X-Site-Id", "X-Actor-Id")
+GATEWAY_SECRET_ENV = "AUDIT_GATEWAY_SECRET"
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,19 @@ def current_identity(
 ) -> Identity:
     """Dependency: identity is injected by the upstream gateway, not sent by callers."""
     return parse_identity_headers({"X-Org-Id": x_org_id, "X-Site-Id": x_site_id, "X-Actor-Id": x_actor_id})
+
+
+def require_gateway_secret(
+    x_gateway_secret: str | None = Header(default=None),
+) -> None:
+    """Dependency: the gateway must present the shared secret, and an unset secret denies."""
+    expected = os.environ.get(GATEWAY_SECRET_ENV, "").strip()
+    supplied = (x_gateway_secret or "").strip()
+    if not expected or not supplied or not secrets.compare_digest(expected, supplied):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"code": "gateway_secret_required"},
+        )
 
 
 class AuditWriteIn(BaseModel):
@@ -106,7 +121,10 @@ def create_app(factory: sessionmaker[Session] | None = None) -> FastAPI:
         return {"status": "ok"}
 
     @app.get("/api/v1/audit/catalog")
-    def list_catalog(identity: Identity = Depends(current_identity)) -> list[dict[str, object]]:
+    def list_catalog(
+        identity: Identity = Depends(current_identity),
+        _: None = Depends(require_gateway_secret),
+    ) -> list[dict[str, object]]:
         with session() as s:
             rows = CatalogRepository(s).list_active(identity.org_id)
             return [
@@ -122,7 +140,11 @@ def create_app(factory: sessionmaker[Session] | None = None) -> FastAPI:
             ]
 
     @app.post("/api/v1/audit/events", status_code=status.HTTP_201_CREATED)
-    def write_event(payload: AuditWriteIn, identity: Identity = Depends(current_identity)) -> AuditWriteOut:
+    def write_event(
+        payload: AuditWriteIn,
+        identity: Identity = Depends(current_identity),
+        _: None = Depends(require_gateway_secret),
+    ) -> AuditWriteOut:
         with session() as s:
             service = GuardedWriteService(s, org_id=identity.org_id, alert_sink=ALERT_SINK)
             try:

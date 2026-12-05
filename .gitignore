@@ -9,3 +9,4 @@ venv/
 .env.local
 scripts/.env.local
 *.egg-info/
+.hypothesis/
