@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -14,6 +15,14 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 from audit_catalog.catalog import Base, CatalogRepository, Sensitivity
 
 logger = logging.getLogger("audit_catalog.gate")
+
+STRICT_UNREGISTERED_ENV = "AUDIT_STRICT_UNREGISTERED"
+
+
+def strict_unregistered_enabled() -> bool:
+    """Opt-in: with the flag on, an unregistered action is refused instead of merely warned about."""
+    return os.environ.get(STRICT_UNREGISTERED_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
 
 # Log redaction policy: a log line may name the action, the org and the event id. Free text
 # (the operator's reason) and target values never reach the log -- a truncated prefix is the
@@ -54,6 +63,17 @@ class ReasonRequiredError(AuditRejected):
         super().__init__(f"action {action!r} requires a reason: {detail}")
 
 
+class UnregisteredActionError(AuditRejected):
+    """Opt-in strict mode: an action missing from the catalog is refused instead of recorded."""
+
+    code = "unregistered_action"
+
+    def __init__(self, action: str) -> None:
+        self.action = action
+        self.detail = "action is not registered in audit_catalog"
+        super().__init__(f"action {action!r} is not registered in audit_catalog")
+
+
 class AuditEvent(Base):
     """The append-only record the guarded write path produces."""
 
@@ -80,6 +100,8 @@ class AlertSink(Protocol):
 
     def emit(self, event: AuditEvent, display_name: str) -> None: ...
 
+    def emit_unregistered(self, event: AuditEvent, action: str) -> None: ...
+
 
 class InMemoryAlertSink:
     """Test/stub sink that only keeps what would have been published."""
@@ -89,6 +111,12 @@ class InMemoryAlertSink:
 
     def emit(self, event: AuditEvent, display_name: str) -> None:
         self.sent.append({"action": event.action, "display_name": display_name, "event_id": str(event.id)})
+
+    def emit_unregistered(self, event: AuditEvent, action: str) -> None:
+        """An unregistered action is always alerted, even when the catalog cannot flag it."""
+        self.sent.append(
+            {"kind": "unregistered_action", "action": action, "display_name": "", "event_id": str(event.id)}
+        )
 
 
 @dataclass(frozen=True)
@@ -160,6 +188,11 @@ class GuardedWriteService:
                 request.action,
                 self.org_id,
             )
+            if strict_unregistered_enabled():
+                # Opt-in strict mode only: AC2 asks for a warning, so the default keeps writing.
+                logger.warning("rejected unregistered audit write for %r (strict mode)", request.action)
+                self.session.rollback()
+                raise UnregisteredActionError(request.action)
 
         reason = normalize_reason(request.reason)
         if row is not None and row.requires_reason and reason is None:
@@ -202,6 +235,10 @@ class GuardedWriteService:
             logger.warning(
                 "audit event %s persisted with unregistered action %r", event.id, request.action
             )
+            # Unregistered is never silent: the response warnings, the log and the alert channel all
+            # report it, whether or not the catalog could flag the action.
+            if self.alert_sink is not None:
+                self.alert_sink.emit_unregistered(event, request.action)
 
         return Decision(
             accepted=True,

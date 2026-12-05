@@ -1,15 +1,16 @@
 ﻿
 PS> python -m pytest -v --no-header -p no:warnings
 ============================= test session starts =============================
-collected 87 items
+collected 101 items
 
-tests\test_api.py .................                                      [ 19%]
-tests\test_catalog_yaml.py ...................................           [ 59%]
-tests\test_concurrency.py ...                                            [ 63%]
-tests\test_log_redaction.py .........                                    [ 73%]
-tests\test_negative_control.py ...                                       [ 77%]
-tests\test_properties.py ...                                             [ 80%]
-tests\test_write_guard.py .................                              [100%]
+tests\test_api.py .....................                                  [ 20%]
+tests\test_catalog_yaml.py ...................................           [ 55%]
+tests\test_concurrency.py ..s.                                           [ 59%]
+tests\test_log_redaction.py .........                                    [ 68%]
+tests\test_negative_control.py ...                                       [ 71%]
+tests\test_properties.py ...                                             [ 74%]
+tests\test_upsert_dialect.py ......                                      [ 80%]
+tests\test_write_guard.py ....................                           [100%]
 
-======================= 87 passed in 114.08s (0:01:54) ========================
+================= 100 passed, 1 skipped in 134.64s (0:02:14) ==================
 EXITCODE=0

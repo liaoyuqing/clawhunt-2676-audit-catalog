@@ -21,6 +21,7 @@ from audit_catalog.gate import (
     GuardedWriteService,
     InMemoryAlertSink,
     ReasonRequiredError,
+    UnregisteredActionError,
 )
 
 logger = logging.getLogger("audit_catalog.api")
@@ -29,6 +30,7 @@ ALERT_SINK = InMemoryAlertSink()
 
 IDENTITY_HEADERS = ("X-Org-Id", "X-Site-Id", "X-Actor-Id")
 GATEWAY_SECRET_ENV = "AUDIT_GATEWAY_SECRET"
+GATEWAY_SECRETS_ENV = "AUDIT_GATEWAY_SECRETS"
 
 
 @dataclass(frozen=True)
@@ -69,13 +71,33 @@ def current_identity(
     return parse_identity_headers({"X-Org-Id": x_org_id, "X-Site-Id": x_site_id, "X-Actor-Id": x_actor_id})
 
 
+def accepted_gateway_secrets() -> list[str]:
+    """Read the key list on every request so a rotation takes effect without a restart."""
+    raw = os.environ.get(GATEWAY_SECRETS_ENV, "")
+    keys = [part.strip() for part in raw.split(",") if part.strip()]
+    legacy = os.environ.get(GATEWAY_SECRET_ENV, "").strip()
+    if legacy and legacy not in keys:
+        keys.append(legacy)
+    return keys
+
+
 def require_gateway_secret(
     x_gateway_secret: str | None = Header(default=None),
 ) -> None:
-    """Dependency: the gateway must present the shared secret, and an unset secret denies."""
-    expected = os.environ.get(GATEWAY_SECRET_ENV, "").strip()
+    """Dependency: the gateway must present a current shared secret; no configured key denies."""
+    expected = accepted_gateway_secrets()
     supplied = (x_gateway_secret or "").strip()
-    if not expected or not supplied or not secrets.compare_digest(expected, supplied):
+    if not expected or not supplied:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"code": "gateway_secret_required"},
+        )
+    # Any member of the set is accepted; compare_digest keeps every check constant-time.
+    matched = False
+    for candidate in expected:
+        if secrets.compare_digest(candidate, supplied):
+            matched = True
+    if not matched:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"code": "gateway_secret_required"},
@@ -175,6 +197,7 @@ def create_app(factory: sessionmaker[Session] | None = None) -> FastAPI:
                     detail={"code": exc.code, "action": exc.action},
                 ) from exc
             except AuditRejected as exc:
+                # Covers the strict-mode unregistered refusal and any future guard rejection.
                 s.rollback()
                 logger.warning("rejected audit write for %r: %s", payload.action, exc.code)
                 raise HTTPException(

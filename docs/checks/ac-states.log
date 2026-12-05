@@ -37,4 +37,13 @@ REDACT | 脱敏是否把 action 名一起抹掉 | 仍含 action 名 | 仍含 leg
 REDACT | 目标值（target_id）是否进日志 | 不进 | 不进 | tests/test_log_redaction.py::test_target_value_is_never_logged
 HTTP | 被拒请求是否产生事件行 | 零行，后续合法写入正常 | 422 后事件表为空，再写 201 落 1 行 | tests/test_api.py::test_rejected_write_leaves_the_table_untouched
 HTTP | 被拒请求是否改变事件计数 | 不变 | 不变 | tests/test_api.py::test_rejected_write_does_not_change_the_event_count
-TOTAL | 用例总数与退出码 | 全绿 EXIT=0 | 87 passed（SQLite）/ 87 passed（PG16.16） | docs/checks/pytest-sqlite.log / docs/checks/pytest-pg16.log
+UPSERT | SQLite 上编译出的冲突目标 | ON CONFLICT (org_id, action) 且目标里没有 site_id | 渲染为 (org_id, action)，site_id_in_target=False | tests/test_upsert_dialect.py::test_sqlite_conflict_target_is_org_and_action
+UPSERT | 同 action 不同 site_id 是否被吸收 | 不抛 IntegrityError、仍 1 行、site_id 被刷新 | 1 行，site_id 更新为新值 | tests/test_upsert_dialect.py::test_row_with_other_site_id_is_absorbed_by_same_org_action
+UPSERT | audit_catalog 是否有 site_id 列、唯一索引是否为 (org_id, action) | 有 site_id；唯一索引 (org_id, action) 不含 site_id | 断言通过（sa.inspect） | tests/test_upsert_dialect.py::test_audit_catalog_has_site_id_column_and_org_action_unique_index
+UPSERT | 去掉冲突目标的普通 INSERT | 仍撞唯一约束（反向对照） | IntegrityError | tests/test_upsert_dialect.py::test_plain_insert_without_conflict_target_still_violates_on_sqlite
+CONCURRENCY | SQLite 上两个会话交错 upsert 同一 action | 不 skip、无异常、仍 1 行 | 通过，1 行 | tests/test_concurrency.py::test_interleaved_sessions_on_sqlite_keep_one_row
+AC2 | 未登记写入是否同时告警（不依赖 realtime_alert） | 响应 warnings + 日志 + 告警通道三处可见 | warnings=(unregistered_action,)，sink 收到 kind=unregistered_action | tests/test_write_guard.py::test_unregistered_action_warns_and_is_recorded_everywhere
+AC2 | 严格模式下未登记写入 | 409 unregistered_action 且零行、可续写 | 409，事件表空，随后已登记写入 201 | tests/test_api.py::test_strict_mode_unregistered_action_returns_409
+GATE | 密钥集合任一成员是否通过 | 任一通过，退役密钥 401 | 三个成员均 200，退役密钥 401 | tests/test_api.py::test_gateway_secret_list_accepts_any_member
+GATE | 轮换是否需要重启 | 不需重启，旧密钥立即失效 | 换列表后新密钥 200、旧密钥 401 | tests/test_api.py::test_gateway_secret_rotation_without_restart
+TOTAL | 用例总数与退出码 | 全绿 EXIT=0 | 100 passed, 1 skipped（SQLite）/ 100 passed, 1 skipped（PG16.16） | docs/checks/pytest-sqlite.log / docs/checks/pytest-pg16.log

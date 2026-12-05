@@ -15,7 +15,7 @@ audit_catalog/
   cli.py                  # python -m audit_catalog.cli check|load
   db.py                   # 引擎/会话工厂（只读环境变量）
 alembic/versions/         # 0001_create_audit_catalog
-tests/                    # 87 个用例（含 property-based、并发、日志脱敏）
+tests/                    # 101 个用例（含 property-based、并发、日志脱敏、upsert 方言）
 docs/checks/              # 真实运行日志（pytest / alembic / CLI / AC 演示）
 scripts/demo_ac.py        # 逐 AC 的证据脚本，输出 docs/checks/ac-runtime.log
 ```
@@ -74,15 +74,38 @@ python -m pytest -q
 
 同步用单语句 `INSERT ... ON CONFLICT (org_id, action) DO UPDATE`（PostgreSQL 与 SQLite 双支持），
 不做「先查后写」，因此两个会话同时 load 也不会撞唯一索引：冲突由数据库自己消解，最终每 action 恰好一行。
-并发行为由 `tests/test_concurrency.py` 覆盖：连续整目录 load 断言无 `IntegrityError`、每 action 恰一行、重载 `created=0`；PostgreSQL 上另有两线程 `Barrier` 真并发用例。
+
+冲突目标不是推断出来的，而是 `catalog.py` 里的模块常量 `CONFLICT_COLUMNS = ("org_id", "action")`，
+两个方言共用同一份；它对应的就是迁移里的唯一索引 `uq_audit_catalog_org_action(org_id, action)`。
+`site_id` 是普通列（迁移第 17 行，与会话里其余业务表的约定一致），**不在冲突目标里**，改站点时由
+`DO UPDATE` 分支把 `site_id` 刷新掉，而不是插入第二行。
+
+> SQLite 只接受带显式冲突目标的 `ON CONFLICT`；写成无参的 `on_conflict_do_update()` 会退化成
+> 「匹配任意唯一约束」，这正是最容易踩空的地方，所以目标写死成常量并单测。
+
+并发与方言由两个文件覆盖，**SQLite 侧不 skip**：
+`tests/test_upsert_dialect.py`（6 例：编译出的 SQL 含 `ON CONFLICT (org_id, action)` 且目标里没有
+`site_id`、PG 同一目标、同 action 不同 site 被吸收成一行且 `site_id` 被刷新、`inspect` 断言表里确有
+`site_id` 列而唯一索引是 `(org_id, action)`、整目录连跑两次、以及「去掉冲突目标的普通 INSERT 仍然撞
+唯一约束」的反向对照）；`tests/test_concurrency.py`（3 例：连续整目录 load、重载 `created=0`、SQLite 上
+两个 session 交错 upsert 同 action、PostgreSQL 上两线程 `Barrier` 真并发）。命令与输出见
+`docs/checks/pytest-sqlite-upsert.log`。
 
 ## 写入守卫
 
 `GuardedWriteService.record(request)` 的顺序是：查目录 → 未登记则 `logger.warning` 并标记
-`registered=False`（事件照常落库，`warnings=("unregistered_action",)`）→ 若该操作要求原因而原因为空
+`registered=False`（事件照常落库，`warnings=("unregistered_action",)`），同时**无条件**向
+`AlertSink.emit_unregistered()` 发一次告警——不看该 action 的 `realtime_alert` 标志，因为目录里
+根本没有它的行，没有标志可看 → 若该操作要求原因而原因为空
 （含全空白、全角空格、换行制表）对应该操作为「缺失」，抛 `ReasonRequiredError`，**不写任何事件**；
 原因不做长度下限，只要去空白后非空即通过（单字原因同样接受）→ 需要告警的操作写事件后
 触发 `AlertSink`（HTTP 层返回 201 + `alert_fired=true`）。
+
+未登记的操作**不是静默接受**：响应 `warnings`、WARNING 日志、告警通道三处同时可见。若部署方要求
+连这条也不许入库，设 `AUDIT_STRICT_UNREGISTERED=1`（或 `true`/`yes`/`on`）开启严格模式：
+未登记 action 会先 `rollback` 再抛 `UnregisteredActionError`，接口回 409
+`{"code":"unregistered_action","action":...}`，库里不留行。默认关闭，因为订单 AC2 要的是「写入时
+产生警告日志」，改默认行为会直接违背验收标准。
 
 ```python
 service = GuardedWriteService(session, org_id=org_id, alert_sink=sink)
@@ -98,10 +121,15 @@ decision = service.record(AuditWriteRequest(
 | --- | --- | --- |
 | GET | `/healthz` | 存活探针 |
 | GET | `/api/v1/audit/catalog` | 列当前组织生效目录（org 取自 `X-Org-Id` 头） |
-| POST | `/api/v1/audit/events` | 受控写入；缺原因 422，未登记 201 + `warnings`，缺身份头 401 `identity_required`，密钥不符 401 `gateway_secret_required` |
+| POST | `/api/v1/audit/events` | 受控写入；缺原因 422，未登记 201 + `warnings`（严格模式 409），缺身份头 401 `identity_required`，密钥不符 401 `gateway_secret_required` |
 
-两个业务接口都要求 `X-Gateway-Secret` 头与服务端环境变量 `AUDIT_GATEWAY_SECRET` 一致（常量时间比较）。
-**未配置该环境变量时一律拒绝（fail-closed）**，不会退化成「不校验就放行」。
+两个业务接口都要求 `X-Gateway-Secret` 头命中服务端环境变量里的某个共享密钥（常量时间比较）。
+密钥集合从两个环境变量读：`AUDIT_GATEWAY_SECRETS`（逗号分隔，可多个）优先，`AUDIT_GATEWAY_SECRET`
+作为单密钥写法继续有效，两者会合并成并集。**未配置任何密钥时一律拒绝（fail-closed）**，不会退化成
+「不校验就放行」。
+
+读取发生在**每个请求**处理时（不在模块导入时缓存成常量），因此轮换不需要重启：把新密钥加进列表，
+下一个请求就能用；把旧密钥从列表移除，它下一次请求立刻 401。
 
 拒绝不依赖调用方记得回滚：`GuardedWriteService.record` 在抛 `AuditRejected`/子类之前先 `session.rollback()`，
 且事件对象在 `session.add` 之前就已判定失败（根本不会构造）；接口层 `except` 分支再 rollback 一次才回 422/409，

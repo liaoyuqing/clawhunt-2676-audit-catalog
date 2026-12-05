@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import uuid
 
 import pytest
 from sqlalchemy import func, select
@@ -15,6 +16,21 @@ from audit_catalog.catalog import (
 )
 
 from .conftest import ACTOR_ID, IS_POSTGRES, ORG_ID, SITE_ID, YAML_PATH
+
+OTHER_SITE = uuid.UUID("44444444-4444-4444-8444-444444444444")
+
+
+def _entry(action: str):
+    from audit_catalog.catalog import CatalogEntry, Sensitivity
+
+    return CatalogEntry(
+        action=action,
+        display_name="查看手机号明文",
+        module="会员档案",
+        sensitivity=Sensitivity.HIGH_RISK,
+        requires_reason=True,
+        realtime_alert=True,
+    )
 
 
 def _load(session_factory, entries) -> None:
@@ -55,6 +71,40 @@ def test_reload_after_overlap_still_reports_no_creates(factory):
         session.commit()
     assert again.created == 0
     assert again.updated == len(entries)
+
+
+@pytest.mark.skipif(IS_POSTGRES, reason="interleaved uncommitted upserts on one row deadlock on PG")
+def test_interleaved_sessions_on_sqlite_keep_one_row(factory):
+    """Two sessions upsert the same action from different sites, interleaved, on SQLite.
+
+    This is the SQLite half of the overlap question, guarded by the real database: the row count
+    still has to stay at one because the conflict target is (org_id, action). It is skipped on
+    PostgreSQL on purpose -- two uncommitted upserts of the same row deadlock there, and the real
+    server-side overlap is covered by the threaded test below instead.
+    """
+    first = _entry("member.phone.view_plain")
+    second = _entry("member.phone.view_plain")
+    s1, s2 = factory(), factory()
+    try:
+        sync_catalog_table(s1, [first], org_id=ORG_ID, site_id=SITE_ID, actor_id=ACTOR_ID)
+        s1.flush()
+        sync_catalog_table(s2, [second], org_id=ORG_ID, site_id=OTHER_SITE, actor_id=ACTOR_ID)
+        s2.flush()
+        s1.commit()
+        s2.commit()
+    finally:
+        s1.close()
+        s2.close()
+
+    with factory() as probe:
+        rows = probe.scalars(
+            select(AuditCatalog).where(
+                AuditCatalog.org_id == ORG_ID,
+                AuditCatalog.action == "member.phone.view_plain",
+            )
+        ).all()
+    assert len(rows) == 1
+    assert rows[0].site_id == OTHER_SITE, "the later upsert refreshed the row instead of duplicating it"
 
 
 @pytest.mark.skipif(not IS_POSTGRES, reason="real row-lock overlap needs a server-side database")

@@ -71,6 +71,13 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+# The conflict target is the unique index `uq_audit_catalog_org_action`. It is spelled out as a
+# module constant instead of being inferred: SQLite only accepts ON CONFLICT with an explicit
+# conflict target, and `site_id` is an ordinary column that is NOT part of it (it is refreshed by
+# the DO UPDATE branch). Both dialects therefore share exactly one target.
+CONFLICT_COLUMNS = ("org_id", "action")
+
+
 def _upsert_statement(session: Session):
     """Pick the dialect INSERT so `ON CONFLICT (org_id, action) DO UPDATE` works on both."""
     module = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
@@ -209,8 +216,9 @@ def sync_catalog_table(
             realtime_alert=entry.realtime_alert, created_at=_utcnow(),
             created_by=actor_id, updated_at=_utcnow(), deleted_at=None,
         ).on_conflict_do_update(
-            index_elements=[AuditCatalog.org_id, AuditCatalog.action],
+            index_elements=list(CONFLICT_COLUMNS),
             set_={
+                "site_id": site_id,
                 "display_name": entry.display_name,
                 "module": entry.module,
                 "sensitivity": entry.sensitivity,

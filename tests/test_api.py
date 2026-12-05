@@ -247,3 +247,56 @@ def test_gateway_secret_present_returns_201(factory, seeded):
         headers=_headers(),
     )
     assert resp.status_code == 201
+
+
+def test_gateway_secret_list_accepts_any_member(factory, seeded, monkeypatch):
+    """AUDIT_GATEWAY_SECRETS is a comma-separated set; any current member is enough."""
+    monkeypatch.delenv("AUDIT_GATEWAY_SECRET", raising=False)
+    monkeypatch.setenv("AUDIT_GATEWAY_SECRETS", "old-key, current-key ,next-key")
+    client = TestClient(create_app(factory))
+    for secret in ("old-key", "current-key", "next-key"):
+        headers = _headers()
+        headers["X-Gateway-Secret"] = secret
+        resp = client.get("/api/v1/audit/catalog", headers=headers)
+        assert resp.status_code == 200, secret
+    stale = _headers()
+    stale["X-Gateway-Secret"] = "retired-key"
+    assert client.get("/api/v1/audit/catalog", headers=stale).status_code == 401
+
+
+def test_gateway_secret_rotation_without_restart(factory, seeded, monkeypatch):
+    """The key list is read per request: a rotation applies to the next call, no restart."""
+    monkeypatch.setenv("AUDIT_GATEWAY_SECRETS", "first-key")
+    client = TestClient(create_app(factory))
+    first = _headers()
+    first["X-Gateway-Secret"] = "first-key"
+    assert client.get("/api/v1/audit/catalog", headers=first).status_code == 200
+
+    monkeypatch.setenv("AUDIT_GATEWAY_SECRETS", "second-key,third-key")
+    second = _headers()
+    second["X-Gateway-Secret"] = "second-key"
+    assert client.get("/api/v1/audit/catalog", headers=second).status_code == 200
+    assert client.get("/api/v1/audit/catalog", headers=first).status_code == 401, "a retired key dies at once"
+
+
+def test_gateway_secrets_absent_fails_closed(factory, seeded, monkeypatch):
+    monkeypatch.delenv("AUDIT_GATEWAY_SECRET", raising=False)
+    monkeypatch.delenv("AUDIT_GATEWAY_SECRETS", raising=False)
+    client = TestClient(create_app(factory))
+    resp = client.get("/api/v1/audit/catalog", headers=_headers())
+    assert resp.status_code == 401
+    assert resp.json()["detail"]["code"] == "gateway_secret_required"
+
+
+def test_strict_mode_unregistered_action_returns_409(factory, seeded, monkeypatch):
+    """With AUDIT_STRICT_UNREGISTERED on, an unknown action is refused instead of stored."""
+    monkeypatch.setenv("AUDIT_STRICT_UNREGISTERED", "true")
+    client = TestClient(create_app(factory))
+    resp = client.post("/api/v1/audit/events", json=_payload("legacy.unknown.action"), headers=_headers())
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == {"code": "unregistered_action", "action": "legacy.unknown.action"}
+    assert _events(factory) == []
+
+    ok = client.post("/api/v1/audit/events", json=_payload("audit.log.view"), headers=_headers())
+    assert ok.status_code == 201, "a registered action still goes through in strict mode"
+    assert len(_events(factory)) == 1

@@ -14,6 +14,7 @@ from audit_catalog.gate import (
     GuardedWriteService,
     InMemoryAlertSink,
     ReasonRequiredError,
+    UnregisteredActionError,
 )
 
 from .conftest import ACTOR_ID, ORG_ID, SITE_ID
@@ -81,6 +82,49 @@ def test_registered_action_logs_no_unregistered_warning(session, seeded, caplog)
     assert decision.registered is True
     assert decision.warnings == ()
     assert not [r for r in caplog.records if "not registered" in r.getMessage()]
+
+
+def test_unregistered_action_warns_and_is_recorded_everywhere(session, seeded, caplog):
+    """AC2 keeps the write, but it is visible in the response, the log and the alert channel."""
+    sink = InMemoryAlertSink()
+    service = _service(session, sink=sink)
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        decision = service.record(_request("legacy.unknown.action"))
+    session.commit()
+
+    assert decision.accepted is True
+    assert decision.registered is False
+    assert decision.warnings == ("unregistered_action",)
+    assert [entry["kind"] for entry in sink.sent] == ["unregistered_action"]
+    assert sink.sent[0]["action"] == "legacy.unknown.action"
+    assert len(_events(session)) == 1
+
+
+def test_unregistered_alert_fires_even_when_catalog_row_missing(session):
+    """No catalog row means no realtime_alert flag -- the unregistered alert must not depend on it."""
+    sink = InMemoryAlertSink()
+    service = _service(session, sink=sink)
+    decision = service.record(_request("never.registered.at.all"))
+    session.commit()
+    assert decision.alert_fired is False, "the catalog flag stays false, the alert still goes out"
+    assert sink.sent and sink.sent[0]["kind"] == "unregistered_action"
+
+
+def test_unregistered_action_rejected_in_strict_mode(session, seeded, monkeypatch, caplog):
+    """Opt-in strict mode turns the warning path into a refusal, and the refusal leaves nothing."""
+    monkeypatch.setenv("AUDIT_STRICT_UNREGISTERED", "1")
+    service = _service(session)
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        with pytest.raises(UnregisteredActionError) as exc:
+            service.record(_request("legacy.unknown.action"))
+
+    assert exc.value.code == "unregistered_action"
+    assert _events(session) == [], "strict mode must not persist the event"
+    assert any("not registered in audit_catalog" in r.getMessage() for r in caplog.records)
+
+    decision = service.record(_request("audit.log.view"))
+    session.commit()
+    assert decision.accepted is True, "the session is still usable after the refusal"
 
 
 def test_unregistered_action_with_reason_still_warns(session, seeded, caplog):

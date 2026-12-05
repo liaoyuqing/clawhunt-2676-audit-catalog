@@ -38,6 +38,12 @@ if ($Sqlite) {
     $log = Join-Path $checks "pytest-sqlite.log"
     Set-Content -Path $log -Value "" -Encoding utf8
     Step $log "pytest on SQLite" @("-m", "pytest", "-v", "--no-header", "-p", "no:warnings")
+
+    # The upsert question, isolated: the conflict target on SQLite, the unique index, and a real
+    # two-session overlap -- all on SQLite, nothing skipped.
+    $upsertLog = Join-Path $checks "pytest-sqlite-upsert.log"
+    Set-Content -Path $upsertLog -Value "" -Encoding utf8
+    Step $upsertLog "upsert + overlap on SQLite" @("-m", "pytest", "tests/test_upsert_dialect.py", "tests/test_concurrency.py", "-v", "--no-header", "-p", "no:warnings")
 }
 
 if ($Pg) {

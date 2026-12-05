@@ -24,6 +24,14 @@ TEST_URL = os.environ.get("AUDIT_TEST_DATABASE_URL", "").strip()
 IS_POSTGRES = TEST_URL.startswith(("postgresql", "postgres"))
 
 
+@pytest.fixture(autouse=True)
+def clean_gate_env(monkeypatch):
+    """Each test starts with no gateway keys and no strict mode, so defaults are the default."""
+    for name in ("AUDIT_GATEWAY_SECRET", "AUDIT_GATEWAY_SECRETS", "AUDIT_STRICT_UNREGISTERED"):
+        monkeypatch.delenv(name, raising=False)
+    yield
+
+
 @pytest.fixture(scope="session")
 def engine():
     """One engine per session: creating the schema per test is needless round trips."""

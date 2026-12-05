@@ -72,6 +72,7 @@ def main() -> int:
         decision = service.record(request("legacy.unknown.action"))
         s.commit()
         print(f"action={decision.action} accepted={decision.accepted} registered={decision.registered} warnings={decision.warnings}")
+        print(f"unregistered_alert={'unregistered_action' in [x.get('kind') for x in sink.sent]}")
 
         print("== AC3 ==")
         try:
@@ -105,6 +106,24 @@ def main() -> int:
         joined = " | ".join(captured)
         print(f"log lines={len(captured)} leaked_phone={'13800001234' in joined} leaked_mail={'a@b.com' in joined}")
         print(f"rejection_line_names_action={'rejected audit write for' in joined and 'member.phone.view_plain' in joined}")
+
+        print("== upsert ==")
+        from sqlalchemy.dialects import sqlite as sqlite_dialect
+
+        from audit_catalog.catalog import CONFLICT_COLUMNS, _upsert_statement
+
+        probe = _upsert_statement(s)
+        sql = str(
+            probe.values(
+                id=uuid.uuid4(), org_id=ORG, site_id=SITE, action="member.phone.view_plain",
+                display_name="查看手机号明文", module="会员档案", sensitivity=rows[0].sensitivity,
+                requires_reason=True, realtime_alert=True, created_at=rows[0].created_at,
+                created_by=ACTOR, updated_at=rows[0].updated_at, deleted_at=None,
+            ).on_conflict_do_update(index_elements=list(CONFLICT_COLUMNS), set_={"site_id": SITE})
+            .compile(dialect=sqlite_dialect.dialect())
+        )
+        target = sql.split("ON CONFLICT", 1)[1].split("DO UPDATE", 1)[0].strip()
+        print(f"conflict_columns={CONFLICT_COLUMNS} rendered_target={target!r} site_id_in_target={'site_id' in target}")
 
         print("== alerts ==")
         hot = service.record(request("contract.amount.update", reason="客户合同补充协议调整金额"))
